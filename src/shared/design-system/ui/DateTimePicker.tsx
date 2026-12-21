@@ -1,5 +1,6 @@
 import { defaultDateLib, TZDate } from "react-day-picker";
 import {
+  useCallback,
   useEffectEvent,
   useId,
   useLayoutEffect,
@@ -177,6 +178,7 @@ function clamp(
 }
 
 type Range = Readonly<{
+  recovery?: Date | undefined;
   onDayFocus?: TimeEntry["onDayFocus"];
   min?: Date | undefined;
   max?: Date | undefined;
@@ -211,12 +213,26 @@ function DayCalendar({
   // A resize or dismiss can unmount a focused day without firing blur.
   const releaseFocus = useEffectEvent(() => range.onDayFocus?.(false));
   useLayoutEffect(() => () => releaseFocus(), []);
-  return (
+  // A late zone can remount the calendar while a month button has
+  // automatic focus. Restore that button without postponing the new zone.
+  const navIndex = useRef(-1);
+  const keepNavigation = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const buttons = () =>
+      Array.from(node.querySelectorAll<HTMLButtonElement>("nav button"));
+    if (navIndex.current >= 0 && document.activeElement === document.body)
+      buttons()[navIndex.current]?.focus();
+    return () => {
+      const active = document.activeElement;
+      navIndex.current =
+        active instanceof HTMLButtonElement ? buttons().indexOf(active) : -1;
+    };
+  }, []);
+  const calendar = (
     <Calendar
-      key={timeZone}
-      mode="single"
       onDayFocus={() => range.onDayFocus?.(true)}
       onDayBlur={() => range.onDayFocus?.(false)}
+      mode="single"
       timeZone={timeZone}
       // Midnight can repeat or disappear independently of the device clock.
       noonSafe={!!timeZone}
@@ -224,7 +240,7 @@ function DayCalendar({
       required
       autoFocus={autoFocus}
       selected={value}
-      defaultMonth={value}
+      defaultMonth={range.recovery ?? value}
       // Always six rows, so the picker keeps its size from month to month.
       fixedWeeks
       aria-label={`${label} date`}
@@ -263,6 +279,15 @@ function DayCalendar({
         if (next) onChange(clamp(next, step, min, max, timeZone), target);
       }}
     />
+  );
+  return (
+    <div
+      className="buzz-date-time-calendar"
+      key={timeZone}
+      ref={keepNavigation}
+    >
+      {calendar}
+    </div>
   );
 }
 
@@ -445,11 +470,8 @@ function TimeButton({
         entry?.edit(undefined);
       return;
     }
-    // An unresolved draft has a wall date, not an instant. The previous
-    // valid instant can be on a different day in the newly selected zone.
-    if (draft.error && draft.zone !== timeZone && draft.day !== day) {
-      const date = slotsOf(new TZDate(draft.day, "UTC"), 60, timeZone, 720)[0];
-      if (date) onChange(date);
+    if (range.recovery) {
+      onChange(range.recovery);
       return;
     }
     if (draft.error) typeTime(draft.text, true);
@@ -543,10 +565,32 @@ export function DateTimePicker({
   layout?: "inline" | "compact";
 }) {
   const timeId = useId();
+  const zoned = inZone(value, timeZone);
+  // A blocked draft has a wall date. Mount the calendar in that month
+  // even if the previous valid instant crosses a month boundary.
+  const draft = entry?.draft;
+  let recovery: Date | undefined;
+  if (
+    draft?.error &&
+    draft.zone !== timeZone &&
+    draft.day !== calendarDate(zoned)
+  ) {
+    const slots = slotsOf(new TZDate(draft.day, "UTC"), step, timeZone, 720);
+    recovery =
+      slots.find((slot) => (!min || slot >= min) && (!max || slot <= max)) ??
+      slots[0];
+  }
   const fields = {
-    value: inZone(value, timeZone),
+    value: zoned,
     onChange: (next: Date) => onChange(new Date(next.getTime())),
-    range: { min, max, step, timeZone, onDayFocus: entry?.onDayFocus },
+    range: {
+      min,
+      max,
+      step,
+      timeZone,
+      recovery,
+      onDayFocus: entry?.onDayFocus,
+    },
     label,
     disabled,
   };

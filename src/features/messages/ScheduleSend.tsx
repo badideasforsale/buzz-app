@@ -319,14 +319,16 @@ function ScheduleTimeForm({
     >
       <PopoverTitle>{title}</PopoverTitle>
       {showZone && (
-        <TimeZonePicker
-          value={zone}
-          disabled={pending}
-          onChange={(next) => {
-            setChoice({ zone: next, showSelector: true });
-            setError(undefined);
-          }}
-        />
+        <div onFocusCapture={direct === false ? pinZone : undefined}>
+          <TimeZonePicker
+            value={zone}
+            disabled={pending}
+            onChange={(next) => {
+              setChoice({ zone: next, showSelector: true });
+              setError(undefined);
+            }}
+          />
+        </div>
       )}
       <div
         onPointerDownCapture={pinZone}

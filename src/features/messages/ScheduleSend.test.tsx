@@ -802,7 +802,14 @@ it.each([
   expect(within(picker).queryByRole("combobox")).toBeNull();
 });
 
-it.each(["untouched", "chosen", "navigated", "no profile", "resize"] as const)(
+it.each([
+  "untouched",
+  "chosen",
+  "navigated",
+  "no profile",
+  "resize",
+  "month",
+] as const)(
   "loads metadata for a verified-only DM profile (%s)",
   async (scenario) => {
     const user = atWednesday();
@@ -846,6 +853,9 @@ it.each(["untouched", "chosen", "navigated", "no profile", "resize"] as const)(
       await screen.findByRole("menuitem", { name: /Pick date/ }),
     );
     const picker = await screen.findByRole("dialog", { name: "Schedule send" });
+    const nextMonth = () =>
+      within(picker).getByRole("button", { name: /next month/i });
+    if (scenario === "month") act(() => nextMonth().focus());
     if (scenario === "untouched" || scenario === "resize")
       within(picker)
         .getByRole("button", { name: /June 12/ })
@@ -865,6 +875,13 @@ it.each(["untouched", "chosen", "navigated", "no profile", "resize"] as const)(
       resolve();
       await loaded;
     });
+    if (scenario === "month") {
+      expect(nextMonth()).toHaveFocus();
+      expect(within(picker).getByRole("combobox")).toHaveTextContent(
+        "Pacific/Auckland",
+      );
+      return;
+    }
     if (scenario === "resize") {
       compact = true;
       act(() => {
@@ -1167,6 +1184,28 @@ it("keeps the draft day when changing zones across midnight after a skipped time
   );
 });
 
+it("shows the draft month when changing zones across a month boundary", async () => {
+  const { user, input, picker, submit, onSchedule } = await typedPicker(
+    "2027-07-25T12:00Z",
+    /July 31/,
+  );
+  fireEvent.change(input, { target: { value: "2320" } });
+  fireEvent.change(input, { target: { value: "02:" } });
+  await user.click(within(picker).getByRole("combobox"));
+  await user.type(
+    await screen.findByRole("combobox", { name: "Search" }),
+    "Tokyo",
+  );
+  await user.click(await screen.findByRole("option", { name: /Asia\/Tokyo/ }));
+  expect(submit).toBeDisabled();
+  expect(within(picker).getByText("July 2027")).toBeVisible();
+  fireEvent.change(input, { target: { value: "0220" } });
+  await user.click(submit);
+  expect(onSchedule).toHaveBeenCalledWith(
+    Date.parse("2027-07-30T17:20Z") / 1000,
+  );
+});
+
 it("resolves a repeated minute after a zone change", async () => {
   const { user, input, picker, submit, onSchedule } = await typedPicker(
     "2027-11-03T12:00Z",
@@ -1185,7 +1224,7 @@ it("resolves a repeated minute after a zone change", async () => {
   );
 });
 
-it.each([2, 19, 20, 21, undefined])(
+it.each([2, 18, 19, 20, 21, undefined])(
   "bounds channel profile reads for %s other members",
   async (count) => {
     const user = atWednesday();
@@ -1250,20 +1289,24 @@ it.each([2, 19, 20, 21, undefined])(
       await screen.findByRole("menuitem", { name: /Pick date/ }),
     );
     const picker = await screen.findByRole("dialog", { name: "Schedule send" });
-    if (count === 19) {
-      // Drop coverage while the trigger has focus, before any other edits.
-      act(() =>
-        within(picker)
-          .getByRole("button", { name: /2 shared time zones/i })
-          .focus(),
-      );
+    if (count === 18 || count === 19) {
+      expect(picker).toHaveTextContent(/may include agents/i);
+      const focused =
+        count === 18
+          ? within(picker).getByRole("combobox")
+          : within(picker).getByRole("button", {
+              name: /2 shared time zones/i,
+            });
+      act(() => focused.focus());
       act(() => {
         settled = false;
         for (const notify of rosterChanges) notify();
       });
-      expect(
-        within(picker).getByRole("status", { name: "Send times" }),
-      ).toHaveFocus();
+      if (count === 18) expect(focused).toHaveFocus();
+      else
+        expect(
+          within(picker).getByRole("status", { name: "Send times" }),
+        ).toHaveFocus();
       expect(reads).toHaveLength(count);
       return;
     }

@@ -736,14 +736,20 @@
   }
   /* The calendar spans the picker, so its edges line up with the fields and
    * text around it. */
-  .buzz-date-time-picker > .buzz-calendar {
+  .buzz-date-time-picker > .buzz-date-time-calendar > .buzz-calendar {
     width: auto;
     padding: 0;
   }
-  .buzz-date-time-picker > .buzz-calendar .rdp-month_grid {
+  .buzz-date-time-picker
+    > .buzz-date-time-calendar
+    > .buzz-calendar
+    .rdp-month_grid {
     width: 100%;
   }
-  .buzz-date-time-picker > .buzz-calendar .rdp-day_button {
+  .buzz-date-time-picker
+    > .buzz-date-time-calendar
+    > .buzz-calendar
+    .rdp-day_button {
     margin-inline: auto;
   }
   /* The day takes the wider column, for "Dec 17, 2026" beside "11:30 PM". */
