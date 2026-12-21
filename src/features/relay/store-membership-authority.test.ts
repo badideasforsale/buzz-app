@@ -1199,6 +1199,10 @@ it("keeps a channel in transition when a handoff lands while the read that follo
   try {
     channels.ensureList();
     await vi.waitFor(() => expect(channels.list().channels).toHaveLength(1));
+    let observed: string | undefined;
+    channels.subscribeList(() => {
+      observed = channels.membership?.(channel)?.status;
+    });
     // Metadata names the next authority: the app follows the old one.
     moved = true;
     gated = true;
@@ -1221,6 +1225,7 @@ it("keeps a channel in transition when a handoff lands while the read that follo
       }),
     );
     expect(channels.membership?.(channel)?.status).toBe("settled");
+    expect(observed).toBe("settled");
   } finally {
     owner.dispose();
   }

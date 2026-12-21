@@ -3196,7 +3196,9 @@ export function createChannelStore(
     );
     // What the read asked, as sent: a step a live list took while it was in
     // flight owes a signer it never asked, and stays owed.
-    for (const id of ids)
+    let membershipChanged = false;
+    for (const id of ids) {
+      const previous = discovery.membership(id).status;
       discovery.followed(
         id,
         sent.get(id) ?? [],
@@ -3205,6 +3207,12 @@ export function createChannelStore(
         since,
         rosters.filter((event) => tag(event, "d") === id),
       );
+      if (discovery.membership(id).status !== previous)
+        membershipChanged = true;
+    }
+    // Applying the lists can notify listeners while a handoff is still
+    // outstanding. Clearing that obligation can settle an unchanged roster.
+    if (membershipChanged) notifyList();
   }
   /** The viewer's signed rosters among `batch`, at most DISCOVERY_CONFIRM_LIMIT
    * ids, by one exact viewer-scoped read. */
