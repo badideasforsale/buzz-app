@@ -70,6 +70,7 @@ export type TimeDraft = {
   zone: string | undefined;
 };
 export type TimeEntry = {
+  onDayFocus?(focused: boolean): void;
   errorId: string;
   draft: TimeDraft | undefined;
   edit(next: TimeDraft | undefined): void;
@@ -83,6 +84,18 @@ function normalizeClock(text: string) {
   const numbers = new Intl.NumberFormat();
   for (let n = 0; n < 10; n++)
     result = result.replaceAll(numbers.format(n), String(n));
+  const localParts = new Intl.DateTimeFormat([], {
+    hour: "numeric",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(0);
+  const unit = localParts.at(-1);
+  if (
+    unit?.type === "literal" &&
+    unit.value.trim() &&
+    result.endsWith(unit.value.trim())
+  )
+    result = result.slice(0, -unit.value.trim().length).trim();
   const formatter = new Intl.DateTimeFormat([], {
     hour: "numeric",
     minute: "2-digit",
@@ -158,6 +171,7 @@ function clamp(
 }
 
 type Range = Readonly<{
+  onDayFocus?: TimeEntry["onDayFocus"];
   min?: Date | undefined;
   max?: Date | undefined;
   step: number;
@@ -181,7 +195,7 @@ function DayCalendar({
   autoFocus = false,
 }: {
   value: Date;
-  onChange(value: Date): void;
+  onChange(value: Date, selectedDay: Date): void;
   range: Range;
   label: string;
   disabled: boolean;
@@ -190,8 +204,9 @@ function DayCalendar({
   const { min, max, step, timeZone } = range;
   return (
     <Calendar
-      key={timeZone}
       mode="single"
+      onDayFocus={() => range.onDayFocus?.(true)}
+      onDayBlur={() => range.onDayFocus?.(false)}
       timeZone={timeZone}
       // Midnight can repeat or disappear independently of the device clock.
       noonSafe={!!timeZone}
@@ -211,7 +226,14 @@ function DayCalendar({
       onSelect={(day) => {
         const target = inZone(day, timeZone);
         if (calendarDate(target) === calendarDate(value)) {
-          onChange(clamp(value, step, min, max, timeZone));
+          onChange(clamp(value, step, min, max, timeZone), target);
+          return;
+        }
+        if (!timeZone) {
+          // Local-only callers retain the native clock’s gap adjustment.
+          const local = new Date(target);
+          local.setHours(value.getHours(), value.getMinutes(), 0, 0);
+          onChange(clamp(local, step, min, max), target);
           return;
         }
         const minute = minuteOfDay(value);
@@ -228,7 +250,7 @@ function DayCalendar({
           allowed ??
           choices.find((slot) => minuteOfDay(slot) >= minute) ??
           choices.at(-1);
-        if (next) onChange(clamp(next, step, min, max, timeZone));
+        if (next) onChange(clamp(next, step, min, max, timeZone), target);
       }}
     />
   );
@@ -237,7 +259,7 @@ function DayCalendar({
 /** A button showing `value`'s day that opens the calendar. */
 function DayButton(props: {
   value: Date;
-  onChange(value: Date): void;
+  onChange(value: Date, selectedDay: Date): void;
   range: Range;
   label: string;
   disabled: boolean;
@@ -261,8 +283,8 @@ function DayButton(props: {
         <DayCalendar
           {...props}
           autoFocus
-          onChange={(next) => {
-            props.onChange(next);
+          onChange={(next, day) => {
+            props.onChange(next, day);
             setOpen(false);
           }}
         />
@@ -398,6 +420,12 @@ function TimeButton({
   const day = calendarDate(value);
   const draft = entry?.draft;
   const input = useRef<HTMLInputElement>(null);
+  const displayedTime =
+    entry?.draft?.text ?? value.toLocaleTimeString([], clock);
+  useLayoutEffect(() => {
+    if (!draft && input.current === document.activeElement)
+      input.current?.setSelectionRange(0, displayedTime.length);
+  }, [displayedTime, draft]);
   // A draft may survive a remount (compact layout, new zone) without blur.
   // Keep valid instants on zone changes. Reinterpret unresolved wall times.
   useLayoutEffect(() => {
@@ -452,7 +480,7 @@ function TimeButton({
         spellCheck={false}
         disabled={disabled}
         aria-invalid={!!entry.draft?.error}
-        value={entry.draft?.text ?? value.toLocaleTimeString([], clock)}
+        value={displayedTime}
         onFocus={(event) => event.currentTarget.select()}
         aria-describedby={entry.draft?.error ? entry.errorId : undefined}
         onValueChange={(text) => typeTime(text)}
@@ -501,7 +529,7 @@ export function DateTimePicker({
   const fields = {
     value: inZone(value, timeZone),
     onChange: (next: Date) => onChange(new Date(next.getTime())),
-    range: { min, max, step, timeZone },
+    range: { min, max, step, timeZone, onDayFocus: entry?.onDayFocus },
     label,
     disabled,
   };
@@ -512,7 +540,15 @@ export function DateTimePicker({
     typed.current = fromKeyboard;
     fields.onChange(next);
   }
-  function pickDay(next: Date) {
+  function pickDay(next: Date, selectedDay: Date) {
+    // Rounding a late minimum can cross midnight. An unresolved draft
+    // belongs to the day clicked, even if no list slot is left that day.
+    if (
+      entry &&
+      (typed.current || entry.draft?.error) &&
+      calendarDate(next) !== calendarDate(selectedDay)
+    )
+      next = selectedDay;
     if (
       entry &&
       !entry.draft?.error &&

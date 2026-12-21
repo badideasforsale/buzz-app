@@ -837,6 +837,10 @@ it.each(["untouched", "chosen", "navigated", "no profile"] as const)(
       await screen.findByRole("menuitem", { name: /Pick date/ }),
     );
     const picker = await screen.findByRole("dialog", { name: "Schedule send" });
+    if (scenario === "untouched")
+      within(picker)
+        .getByRole("button", { name: /June 12/ })
+        .focus();
     if (scenario === "navigated") {
       within(picker)
         .getByRole("button", { name: /June 12/ })
@@ -852,6 +856,12 @@ it.each(["untouched", "chosen", "navigated", "no profile"] as const)(
       resolve();
       await loaded;
     });
+    if (scenario === "untouched") {
+      expect(
+        within(picker).getByRole("button", { name: /June 12/ }),
+      ).toHaveFocus();
+      await user.tab();
+    }
     if (scenario === "navigated")
       expect(
         within(picker).getByRole("button", { name: /July 12/ }),
@@ -915,45 +925,73 @@ it("offers manual selection after a failed read and reloads after a directory cl
   );
 });
 
-it("keeps the recipient default when tabbing while inventory loads", async () => {
-  const user = atWednesday();
-  const listeners = new Set<() => void>();
-  let snapshot = { status: "loading", pending: true, identities: [] };
-  function publish(status: string) {
-    snapshot = { ...snapshot, status, pending: status !== "ready" };
-    for (const listener of listeners) listener();
-  }
-  const dm = {
-    ...dmSession("Asia/Tokyo"),
-    agentChoices: {
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+it.each([false, true])(
+  "keeps focused time entry usable when inventory resolves (agent: %s)",
+  async (agent) => {
+    if (agent)
+      vi.stubGlobal("matchMedia", () => ({
+        matches: true,
+        addEventListener: noop,
+        removeEventListener: noop,
+      }));
+    const user = atWednesday();
+    const listeners = new Set<() => void>();
+    let snapshot = {
+      status: "loading",
+      pending: true,
+      identities: [] as { pubkey: string }[],
+    };
+    function publish(status: string) {
+      snapshot = {
+        ...snapshot,
+        status,
+        pending: status !== "ready",
+        identities: agent && status === "ready" ? [{ pubkey: "peer" }] : [],
+      };
+      for (const listener of listeners) listener();
+    }
+    const dm = {
+      ...dmSession("Asia/Tokyo"),
+      agentChoices: {
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        retain: noop,
+        snapshot: () => snapshot,
+        ensure: () => {
+          if (snapshot.status === "idle") publish("ready");
+        },
       },
-      retain: noop,
-      snapshot: () => snapshot,
-      ensure: () => {
-        if (snapshot.status === "idle") publish("ready");
-      },
-    },
-  } as unknown as RelaySession;
-  render(<Schedule scheduled={scheduler()} session={dm} />);
-  await user.click(screen.getByRole("button", { name: "Schedule send" }));
-  await user.click(await screen.findByRole("menuitem", { name: /Pick date/ }));
-  const picker = await screen.findByRole("dialog", { name: "Schedule send" });
-  expect(within(picker).queryByRole("combobox")).toBeNull();
-  within(picker)
-    .getByRole("button", { name: /June 12/ })
-    .focus();
-  await user.tab();
-  const field = within(picker).getByRole("textbox", { name: /time/i });
-  field.focus();
-  act(() => publish("idle"));
-  expect(field).toHaveFocus();
-  expect(await within(picker).findByRole("combobox")).toHaveTextContent(
-    "Asia/Tokyo",
-  );
-});
+    } as unknown as RelaySession;
+    render(<Schedule scheduled={scheduler()} session={dm} />);
+    await user.click(screen.getByRole("button", { name: "Schedule send" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: /Pick date/ }),
+    );
+    const picker = await screen.findByRole("dialog", { name: "Schedule send" });
+    expect(within(picker).queryByRole("combobox")).toBeNull();
+    if (!agent) {
+      within(picker)
+        .getByRole("button", { name: /June 12/ })
+        .focus();
+      await user.tab();
+    }
+    const field = within(picker).getByRole("textbox", { name: /time/i });
+    field.focus();
+    act(() => publish("idle"));
+    expect(field).toHaveFocus();
+    await user.keyboard("1620");
+    expect(field).toHaveValue("1620");
+    if (agent) {
+      expect(within(picker).queryByRole("combobox")).toBeNull();
+      return;
+    }
+    expect(await within(picker).findByRole("combobox")).toHaveTextContent(
+      "Asia/Tokyo",
+    );
+  },
+);
 
 async function typedPicker(now: string, day: RegExp) {
   const user = atWednesday();
@@ -1214,6 +1252,23 @@ it.each([2, 20, 21, undefined])(
         within(picker).getByRole("status", { name: "Send times" }),
       ).toHaveFocus(),
     );
+    act(() => {
+      inventory = { identities: [{ pubkey: "member3" }], pending: false };
+      for (const notify of changes) notify();
+    });
+    within(picker)
+      .getByRole("button", { name: /shared time zones/i })
+      .focus();
+    act(() => {
+      inventory = {
+        identities: peers.slice(2).map((pubkey) => ({ pubkey })),
+        pending: false,
+      };
+      for (const notify of changes) notify();
+    });
+    expect(
+      within(picker).getByRole("status", { name: "Send times" }),
+    ).toHaveFocus();
     expect(reads).toHaveLength(count);
   },
 );
@@ -1357,5 +1412,54 @@ it("keeps a typed minute blocked when a new day skips it", async () => {
   expect(submit).toBeDisabled();
   expect(input).toHaveAccessibleDescription(/skipped/);
   await user.click(within(picker).getByRole("button", { name: /March 15/ }));
+  expect(submit).toBeEnabled();
+});
+
+it("keeps a local draft in the device zone as a DM roster settles", async () => {
+  const user = atWednesday();
+  let settled = false;
+  const dm = dmSession("Pacific/Honolulu");
+  const listeners = new Set<() => void>();
+  const community = {
+    ...dm,
+    channels: {
+      ...dm.channels,
+      subscribeList: (notify: () => void) => {
+        listeners.add(notify);
+        return () => listeners.delete(notify);
+      },
+      membership: () => ({ status: settled ? "settled" : "transition" }),
+    },
+  } as unknown as RelaySession;
+  render(<Schedule scheduled={scheduler()} session={community} />);
+  await user.click(screen.getByRole("button", { name: "Schedule send" }));
+  await user.click(await screen.findByRole("menuitem", { name: /Pick date/ }));
+  const picker = await screen.findByRole("dialog", { name: "Schedule send" });
+  await user.click(within(picker).getByRole("button", { name: /June 10/ }));
+  const input = within(picker).getByRole("textbox", { name: /time/i });
+  fireEvent.change(input, { target: { value: "0920" } });
+  const submit = within(picker).getByRole("button", { name: "Schedule" });
+  expect(submit).toBeDisabled();
+  act(() => {
+    settled = true;
+    for (const notify of listeners) notify();
+  });
+  expect(await within(picker).findByRole("combobox")).toHaveTextContent(
+    Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " "),
+  );
+  expect(submit).toBeDisabled();
+});
+
+it("does not move a typed time to tomorrow when today has no quarter-hour left", async () => {
+  const { user, input, picker, submit } = await typedPicker(
+    "2027-03-11T04:52Z",
+    /March 11/,
+  );
+  await user.click(input);
+  await user.keyboard("1220");
+  await user.click(within(picker).getByRole("button", { name: /March 10/ }));
+  expect(submit).toBeDisabled();
+  expect(input).toHaveAccessibleDescription(/window/);
+  await user.click(within(picker).getByRole("button", { name: /March 11/ }));
   expect(submit).toBeEnabled();
 });

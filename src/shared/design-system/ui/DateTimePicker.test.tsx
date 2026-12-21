@@ -239,3 +239,14 @@ it("moves an overdue local time into range on reselecting today", async () => {
   await user.click(screen.getByRole("button", { name: /January 18th/ }));
   expect(change).toHaveBeenCalledWith(new Date(2027, 0, 18, 9, 15));
 });
+
+it("retains native gap adjustment for local-only callers", async () => {
+  vi.stubEnv("TZ", "America/New_York");
+  const user = userEvent.setup();
+  const change = vi.fn();
+  render(
+    <DateTimePicker value={new Date(2027, 2, 13, 2, 30)} onChange={change} />,
+  );
+  await user.click(screen.getByRole("button", { name: /March 14/ }));
+  expect(change).toHaveBeenCalledWith(new Date(2027, 2, 14, 3, 30));
+});

@@ -83,10 +83,13 @@ export function useScheduleZones(conversation?: Conversation) {
     agents?.subscribe ?? noSubscription,
     () => agents?.snapshot(),
   );
-  useEffect(() => agents?.retain(), [agents]);
+  // Group comparisons can use known directory identities, but must not
+  // page the owner's entire agent inventory just to open a picker.
+  const directAgents = roster?.direct ? agents : undefined;
+  useEffect(() => directAgents?.retain(), [directAgents]);
   useEffect(() => {
-    if (inventory?.pending) agents?.ensure();
-  }, [agents, inventory]);
+    if (inventory?.pending) directAgents?.ensure();
+  }, [directAgents, inventory]);
 
   // Track the cost across roster changes, retries and directory resets. Never
   // query a partial batch if the new roster would exhaust this opening's budget.
@@ -157,12 +160,14 @@ export function useScheduleZones(conversation?: Conversation) {
   return {
     zones,
     direct: roster.direct,
-    note: missing
-      ? !done
-        ? "Checking shared time zones…"
-        : roster.direct
-          ? "No shared time zone available."
-          : "Some members’ time zones are unavailable."
-      : undefined,
+    note: inventory?.pending
+      ? "Agent information is incomplete."
+      : missing
+        ? !done
+          ? "Checking shared time zones…"
+          : roster.direct
+            ? "No shared time zone available."
+            : "Some members’ time zones are unavailable."
+        : undefined,
   };
 }

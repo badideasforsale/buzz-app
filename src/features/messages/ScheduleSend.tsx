@@ -154,9 +154,11 @@ function SendTimes({
 }) {
   const summary = useRef<HTMLDivElement>(null);
   const panelOpen = useRef(false);
+  const triggerFocused = useRef(false);
   useLayoutEffect(() => {
-    if (zones.length < 2 && panelOpen.current) {
+    if (zones.length < 2 && (panelOpen.current || triggerFocused.current)) {
       panelOpen.current = false;
+      triggerFocused.current = false;
       summary.current?.focus();
     }
   }, [zones.length]);
@@ -210,6 +212,12 @@ function SendTimes({
           }}
         >
           <PopoverTrigger
+            onFocus={() => {
+              triggerFocused.current = true;
+            }}
+            onBlur={() => {
+              triggerFocused.current = false;
+            }}
             render={<Button size="sm">{zones.length} shared time zones</Button>}
           />
           <PopoverPopup side="right" size="fit">
@@ -258,17 +266,25 @@ function ScheduleTimeForm({
   const errorId = useId();
   const [draft, setDraft] = useState<TimeDraft>();
   // Pin the displayed zone on interaction, including month navigation.
-  const [chosenZone, setZone] = useState<string>();
+  const [choice, setChoice] = useState<{
+    zone: string;
+    showSelector: boolean;
+  }>();
   // A roster change may remove comparisons, never an editing zone. Only
   // a direct recipient can supply a default for the whole conversation.
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // Defer an automatic zone change while a calendar day has focus. The
+  // calendar otherwise reinterprets that focused date as an instant.
+  const [calendarZone, setCalendarZone] = useState<string>();
   const zone =
-    chosenZone ??
+    choice?.zone ??
+    calendarZone ??
     (direct ? zones?.[0] : undefined) ??
-    (zones || loading
-      ? Intl.DateTimeFormat().resolvedOptions().timeZone
-      : undefined);
+    deviceZone;
+  const showZone = !!zones || choice?.showSelector || zone !== deviceZone;
   const pinZone = () => {
-    if (zone && !chosenZone) setZone(zone);
+    if (!choice || (showZone && !choice.showSelector))
+      setChoice({ zone, showSelector: showZone });
   };
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -301,12 +317,12 @@ function ScheduleTimeForm({
       }}
     >
       <PopoverTitle>{title}</PopoverTitle>
-      {(zones || chosenZone) && zone && (
+      {showZone && (
         <TimeZonePicker
           value={zone}
           disabled={pending}
           onChange={(next) => {
-            setZone(next);
+            setChoice({ zone: next, showSelector: true });
             setError(undefined);
           }}
         />
@@ -323,6 +339,8 @@ function ScheduleTimeForm({
       >
         <FutureTimePicker
           entry={{
+            onDayFocus: (focused) =>
+              setCalendarZone(focused ? zone : undefined),
             errorId,
             draft,
             hourCycle: clockHourCycle(),
@@ -332,7 +350,7 @@ function ScheduleTimeForm({
               setError(undefined);
             },
           }}
-          layout={zone && compact ? "compact" : "inline"}
+          layout={compact ? "compact" : "inline"}
           timeZone={zone}
           time={time}
           label="Send"
@@ -347,7 +365,7 @@ function ScheduleTimeForm({
         <p id={errorId} role="alert" className="text-body-sm text-danger">
           {draft.error}
         </p>
-      ) : zone && time.valid ? (
+      ) : (showZone || loading) && time.valid ? (
         <SendTimes
           value={time.value}
           zone={zone}
