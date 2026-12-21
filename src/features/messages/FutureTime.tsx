@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { DateTimePicker } from "../../shared/design-system/ui/DateTimePicker";
+import {
+  DateTimePicker,
+  type TimeEntry,
+} from "../../shared/design-system/ui/DateTimePicker";
 import styles from "./FutureTime.module.css";
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -8,10 +11,8 @@ const STEP_MINUTES = 15;
 
 /** An hour from now, on the next whole `STEP_MINUTES`. */
 function defaultTime(now: number) {
-  const date = new Date((now + 3600) * 1000);
-  const minutes = date.getMinutes() + (date.getSeconds() ? 1 : 0);
-  date.setMinutes(Math.ceil(minutes / STEP_MINUTES) * STEP_MINUTES, 0, 0);
-  return date;
+  const step = STEP_MINUTES * 60;
+  return new Date(Math.ceil((now + 3600) / step) * step * 1000);
 }
 
 /** The local time zone's everyday name ("Eastern Time"), or its zone id. */
@@ -81,6 +82,8 @@ export function useFutureTime({
 export function FutureTimePicker({
   time,
   label,
+  timeZone,
+  entry,
   disabled = false,
   layout = "inline",
   onChange,
@@ -88,6 +91,8 @@ export function FutureTimePicker({
   time: FutureTime;
   /** Names the calendar and time controls. */
   label: string;
+  timeZone?: string | undefined;
+  entry?: TimeEntry | undefined;
   disabled?: boolean;
   /** Compact opens the calendar from a day button. */
   layout?: "inline" | "compact";
@@ -96,6 +101,9 @@ export function FutureTimePicker({
 }) {
   return (
     <DateTimePicker
+      entry={entry}
+      key={timeZone}
+      timeZone={timeZone}
       value={time.value}
       onChange={(next) => {
         time.change(next);
@@ -116,10 +124,12 @@ export function FutureTimePicker({
 export function FutureTimeSummary({
   time,
   verb,
+  hourCycle,
 }: {
   time: FutureTime;
   /** Leads the line, such as "Sends". */
   verb: string;
+  hourCycle?: TimeEntry["hourCycle"];
 }) {
   const { value, valid, maxAhead } = time;
   return (
@@ -131,6 +141,7 @@ export function FutureTimeSummary({
             day: "numeric",
             hour: "numeric",
             minute: "2-digit",
+            ...(hourCycle ? { hourCycle } : {}),
           })} · ${zoneName(value)}`
         : maxAhead === undefined
           ? "Choose a time in the future."

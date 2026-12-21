@@ -6,6 +6,19 @@
   width: min(20rem, calc(100vw - var(--space-8)));
 }
 
+.times {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-2);
+  color: var(--text-secondary);
+}
+
+.times strong {
+  color: var(--text-primary);
+  text-align: end;
+  font-weight: var(--type-weight-medium);
+}
+
 .pickerActions {
   display: flex;
   justify-content: flex-end;
@@ -103,4 +116,12 @@
   .row[data-active] .actions {
     opacity: 1;
   }
+}
+
+.zoneList {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+  max-height: min(24rem, 50vh);
+  overflow: auto;
 }

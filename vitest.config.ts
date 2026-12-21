@@ -28,6 +28,8 @@ const forksOnlyTsx = [
   "src/features/messages/MessageReactions.test.tsx",
   "src/features/messages/use-reaction-name.test.tsx",
   "src/features/solo/ConvertToChannel.test.tsx",
+  // Device clock changes require process.env.TZ, ignored by worker threads.
+  "src/shared/design-system/ui/DateTimePicker.test.tsx",
   "src/shared/design-system/ui/Toast.test.tsx",
 ];
 

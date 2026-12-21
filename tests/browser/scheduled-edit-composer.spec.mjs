@@ -86,7 +86,8 @@ test("the time of a message being edited changes from its banner, from the keybo
   const picker = page.getByRole("dialog", { name: "Change time" });
   // Fixture times are at the current minute, off the list's step.
   const time = picker.getByRole("button", { name: /^Send time: / });
-  const before = (await time.textContent())?.trim();
+  const input = picker.getByRole("textbox", { name: /time/i });
+  const before = await input.inputValue();
   await time.focus();
   await page.keyboard.press("ArrowDown");
   // The list opens on the chosen time, not at midnight.
@@ -99,7 +100,7 @@ test("the time of a message being edited changes from its banner, from the keybo
   )?.trim();
   expect(next).not.toBe(before);
   await page.keyboard.press("Enter");
-  await expect(time).toHaveText(next ?? "");
+  await expect(input).toHaveValue(next ?? "");
   await picker.getByRole("button", { name: "Save" }).click();
 
   await expect(page.getByText(/^Scheduled for /)).toBeVisible();

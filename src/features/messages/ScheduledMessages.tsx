@@ -80,12 +80,20 @@ export function ScheduledMessages({
   };
   const identity = (item: ScheduledSend): ScheduledRowIdentity => {
     const author = item.message?.pubkey;
+    const conversation = item.channelId
+      ? { session, channelId: item.channelId }
+      : undefined;
     if (!showPlace)
-      return { avatar: personAvatar(author, "You"), title: "You" };
+      return {
+        conversation,
+        avatar: personAvatar(author, "You"),
+        title: "You",
+      };
     const channel = channels.find((entry) => entry.id === item.channelId);
     const thread = !!item.rootId;
     if (!channel)
       return {
+        conversation,
         avatar: personAvatar(author, "You"),
         title: "Unavailable conversation",
         thread,
@@ -100,6 +108,7 @@ export function ScheduledMessages({
     if (dm) {
       const other = (channel.participants ?? []).find((key) => key !== author);
       return {
+        conversation,
         avatar: personAvatar(other ?? author, title),
         title,
         where,
@@ -108,6 +117,7 @@ export function ScheduledMessages({
     }
     const Icon = channelIcon(channel);
     return {
+      conversation,
       avatar: (
         <Avatar
           size="fill"

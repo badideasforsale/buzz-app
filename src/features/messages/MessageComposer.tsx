@@ -5520,6 +5520,9 @@ function Composer({
                 </div>
                 {retimeable && (
                   <SchedulePopover
+                    conversation={
+                      host ? { session: host, channelId } : undefined
+                    }
                     anchor={replacingTime}
                     open={retiming}
                     onOpenChange={setRetiming}
@@ -5961,6 +5964,7 @@ function Composer({
                       <>
                         {!replacing && schedulingSession?.scheduledSends && (
                           <ScheduleSend
+                            session={schedulingSession}
                             scheduled={schedulingSession.scheduledSends}
                             channelId={channelId}
                             {...(threadRootId

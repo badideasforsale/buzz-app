@@ -58,19 +58,6 @@ export function TimeZoneField({
 }) {
   const device = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const shown = value ?? fallback ?? device;
-  const zones = useMemo(
-    () => [
-      ...new Set([
-        shown,
-        device,
-        ...Intl.supportedValuesOf("timeZone"),
-        // Some engines leave UTC out of their list.
-        "UTC",
-      ]),
-    ],
-    [shown, device],
-  );
-  const [search, setSearch] = useState("");
   return (
     <div className="grid gap-2">
       <Checkbox
@@ -85,50 +72,79 @@ export function TimeZoneField({
           sharing it.
         </p>
       )}
-      <Combobox.Root
-        items={zones}
+      <TimeZonePicker
         value={shown}
-        itemToStringLabel={zoneLabel}
-        filter={matches}
-        inputValue={search}
-        onInputValueChange={setSearch}
-        onOpenChange={(open) => {
-          if (open) setSearch("");
-        }}
-        autoHighlight
         disabled={disabled || value === undefined}
-        onValueChange={(zone) => {
-          if (zone) onChange(zone);
-        }}
-      >
-        <Combobox.Trigger
-          label="Time zone"
-          disabled={disabled || value === undefined}
-        >
-          {zoneLabel(shown)}
-        </Combobox.Trigger>
-        <Combobox.Popup
-          search
-          size="compact"
-          side="bottom"
-          collisionAvoidance={{ side: "none", align: "shift" }}
-          empty="No matching time zones."
-        >
-          <Combobox.List>
-            {(zone: string) => (
-              <Combobox.Item
-                key={zone}
-                value={zone}
-                description={
-                  renamed[zone] ? `Now ${zoneLabel(renamed[zone])}` : undefined
-                }
-              >
-                {zoneLabel(zone)}
-              </Combobox.Item>
-            )}
-          </Combobox.List>
-        </Combobox.Popup>
-      </Combobox.Root>
+        onChange={onChange}
+      />
     </div>
+  );
+}
+
+export function TimeZonePicker({
+  value,
+  disabled = false,
+  onChange,
+}: {
+  value: string;
+  disabled?: boolean;
+  onChange(zone: string): void;
+}) {
+  const device = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zones = useMemo(
+    () => [
+      ...new Set([
+        value,
+        device,
+        ...Intl.supportedValuesOf("timeZone"),
+        // Some engines leave UTC out of their list.
+        "UTC",
+      ]),
+    ],
+    [value, device],
+  );
+  const [search, setSearch] = useState("");
+  return (
+    <Combobox.Root
+      items={zones}
+      value={value}
+      itemToStringLabel={zoneLabel}
+      filter={matches}
+      inputValue={search}
+      onInputValueChange={setSearch}
+      onOpenChange={(open) => {
+        if (open) setSearch("");
+      }}
+      autoHighlight
+      disabled={disabled}
+      onValueChange={(zone) => {
+        if (zone) onChange(zone);
+      }}
+    >
+      <Combobox.Trigger label="Time zone" disabled={disabled}>
+        {zoneLabel(value)}
+      </Combobox.Trigger>
+      <Combobox.Popup
+        search
+        size="compact"
+        side="bottom"
+        collisionAvoidance={{ side: "none", align: "shift" }}
+        empty="No matching time zones."
+      >
+        <Combobox.List>
+          {(zone: string) => (
+            <Combobox.Item
+              key={zone}
+              value={zone}
+              description={
+                renamed[zone] ? `Now ${zoneLabel(renamed[zone])}` : undefined
+              }
+            >
+              {zoneLabel(zone)}
+            </Combobox.Item>
+          )}
+        </Combobox.List>
+      </Combobox.Popup>
+    </Combobox.Root>
   );
 }

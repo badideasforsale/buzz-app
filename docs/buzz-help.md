@@ -385,8 +385,16 @@ if that desktop app is up and running.
 - **Schedule send.** Where the community supports it, the clock button beside
   the formatting button posts the message later, even if your devices are off
   then. It suggests in an hour, this time tomorrow or this time next week, or
-  **Pick date & time…** for any other. When a conversation has scheduled
-  messages, a line above the message box shows how many and when the next
+  **Pick date & time…** for any other. Type **1620**, **16:20** or
+  **4:20 PM** or choose from the time list. The picker uses your clock format.
+  A single shared time zone appears alongside your time. With multiple zones,
+  open **Shared time zones** to see the date and time in each. You can change
+  the selected zone without moving the send. The picker checks up to 20 other
+  members and skips profile checks when membership is unknown or too large.
+  If a time occurs twice, choose its UTC offset from the list. Skipped times cannot be scheduled.
+  The same picker opens when you change the send time.
+  When a conversation has scheduled messages, a line above the message box
+  shows how many and when the next
   sends; click it to see them over the message box, and click one to edit it.
   While you edit one, click its time above the message box to change it.
   Each has a send now button, and its **⋯** menu changes the time, copies or
