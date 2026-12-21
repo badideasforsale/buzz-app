@@ -1294,9 +1294,7 @@ it.each([2, 18, 19, 20, 21, undefined])(
       const focused =
         count === 18
           ? within(picker).getByRole("combobox")
-          : within(picker).getByRole("button", {
-              name: /2 shared time zones/i,
-            });
+          : within(picker).getByRole("region", { name: "Local times" });
       act(() => focused.focus());
       act(() => {
         settled = false;
@@ -1328,21 +1326,16 @@ it.each([2, 18, 19, 20, 21, undefined])(
       );
       expect(picker).toHaveTextContent("America/New York");
       expect(
-        within(picker).queryByRole("button", { name: /shared time zones/i }),
+        within(picker).queryByRole("region", { name: "Local times" }),
       ).toBeNull();
       return;
     }
-    const trigger = within(picker).getByRole("button", {
-      name: /2 shared time zones/i,
-    });
-    trigger.focus();
-    await user.keyboard("{Enter}");
-    const panel = await screen.findByRole("dialog", {
-      name: "Shared time zones",
-    });
+    const panel = within(picker).getByRole("region", { name: "Local times" });
     for (const zone of ["America/New_York", "Asia/Tokyo"]) {
       const stamp = new Date(2026, 5, 12, 16, 20);
-      expect(panel).toHaveTextContent(
+      expect(
+        within(panel).getByText(zone.replaceAll("_", " ")).nextElementSibling,
+      ).toHaveTextContent(
         stamp.toLocaleString([], {
           timeZone: zone,
           weekday: "short",
@@ -1354,15 +1347,7 @@ it.each([2, 18, 19, 20, 21, undefined])(
         }),
       );
     }
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(
-        within(picker).getByRole("button", { name: /2 shared time zones/i }),
-      ).toHaveFocus(),
-    );
-    await user.keyboard("{Enter}");
-    const region = await screen.findByRole("region", { name: "Local times" });
-    region.focus();
+    panel.focus();
     act(() => {
       inventory = {
         identities: peers.slice(2).map((pubkey) => ({ pubkey })),
@@ -1375,23 +1360,10 @@ it.each([2, 18, 19, 20, 21, undefined])(
         within(picker).getByRole("status", { name: "Send times" }),
       ).toHaveFocus(),
     );
-    act(() => {
-      inventory = { identities: [{ pubkey: "member3" }], pending: false };
-      for (const notify of changes) notify();
-    });
-    within(picker)
-      .getByRole("button", { name: /shared time zones/i })
-      .focus();
-    act(() => {
-      inventory = {
-        identities: peers.slice(2).map((pubkey) => ({ pubkey })),
-        pending: false,
-      };
-      for (const notify of changes) notify();
-    });
     expect(
-      within(picker).getByRole("status", { name: "Send times" }),
-    ).toHaveFocus();
+      within(picker).queryByRole("region", { name: "Local times" }),
+    ).toBeNull();
+    expect(picker).toHaveTextContent("America/New York");
     expect(reads).toHaveLength(count);
   },
 );
@@ -1433,9 +1405,9 @@ it("shows channel zones when rescheduling from the Scheduled page", async () => 
     />,
   );
   await rowAction(user, "Change time…");
-  expect(
-    await screen.findByRole("button", { name: /2 shared time zones/i }),
-  ).toBeEnabled();
+  const times = await screen.findByRole("region", { name: "Local times" });
+  expect(within(times).getByText("America/New York")).toBeVisible();
+  expect(within(times).getByText("Europe/Paris")).toBeVisible();
 });
 
 it("does not use a prior roster or reinterpret a skipped minute after a directory reset", async () => {

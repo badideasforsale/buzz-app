@@ -44,7 +44,6 @@ import {
   PopoverPopup,
   PopoverRoot,
   PopoverTitle,
-  PopoverTrigger,
 } from "../../shared/design-system/ui/Popover";
 import { useScheduleZones, type Conversation } from "./schedule-zones";
 import type { RelaySession } from "../relay/session";
@@ -153,12 +152,10 @@ function SendTimes({
   direct: boolean;
 }) {
   const summary = useRef<HTMLDivElement>(null);
-  const panelOpen = useRef(false);
-  const triggerFocused = useRef(false);
+  const listFocused = useRef(false);
   useLayoutEffect(() => {
-    if (zones.length < 2 && (panelOpen.current || triggerFocused.current)) {
-      panelOpen.current = false;
-      triggerFocused.current = false;
+    if (zones.length < 2 && listFocused.current) {
+      listFocused.current = false;
       summary.current?.focus();
     }
   }, [zones.length]);
@@ -184,7 +181,7 @@ function SendTimes({
         role="status"
         className={`text-body-sm ${styles.times}`}
       >
-        {(!recipient || !sameTimeZone(zone, recipient)) &&
+        {!zones.some((name) => sameTimeZone(zone, name)) &&
           (zones.length < 2 ||
             !sameTimeZone(
               zone,
@@ -205,39 +202,26 @@ function SendTimes({
         <strong>{display()}</strong>
       </div>
       {zones.length > 1 && (
-        <PopoverRoot
-          onOpenChange={(open) => {
-            panelOpen.current = open;
-            if (open) onInteract();
+        <section
+          className={styles.zoneList}
+          aria-label="Local times"
+          onFocus={() => {
+            listFocused.current = true;
+            onInteract();
           }}
+          onBlur={() => {
+            listFocused.current = false;
+          }}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the list of zones.
+          tabIndex={0}
         >
-          <PopoverTrigger
-            onFocus={() => {
-              triggerFocused.current = true;
-              onInteract();
-            }}
-            onBlur={() => {
-              triggerFocused.current = false;
-            }}
-            render={<Button size="sm">{zones.length} shared time zones</Button>}
-          />
-          <PopoverPopup side="right" size="fit">
-            <PopoverTitle>Shared time zones</PopoverTitle>
-            <section
-              className={styles.zoneList}
-              aria-label="Local times"
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the list of zones.
-              tabIndex={0}
-            >
-              {zones.map((name) => (
-                <div className="text-body-sm" key={name}>
-                  <strong>{name.replaceAll("_", " ")}</strong>
-                  <div>{display(name)}</div>
-                </div>
-              ))}
-            </section>
-          </PopoverPopup>
-        </PopoverRoot>
+          {zones.map((name) => (
+            <div className="text-body-sm" key={name}>
+              <strong>{name.replaceAll("_", " ")}</strong>
+              <div>{display(name)}</div>
+            </div>
+          ))}
+        </section>
       )}
     </>
   );
