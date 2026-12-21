@@ -123,48 +123,58 @@ test("the time of a message being edited changes from its banner, from the keybo
   ).toBe(next);
 });
 
-test.describe("localized time entry", () => {
-  test.use({ locale: "es-ES" });
+for (const locale of ["es-ES", "si-LK"])
+  test.describe(`localized time entry (${locale})`, () => {
+    test.use({ locale });
 
-  test("editing minutes keeps the displayed Spanish day period", async ({
-    page,
-    app,
-  }) => {
-    await page.addInitScript(() =>
-      localStorage.setItem(
-        "buzz-clock.v1",
-        JSON.stringify({ hourCycle: "h12" }),
-      ),
-    );
-    await page.goto(app.origin);
-    await page.getByRole("button", { name: "Alpha", exact: true }).click();
-    await page
-      .getByRole("textbox", { name: /^Message/ })
-      .fill("Schedule check");
-    await page.getByRole("button", { name: "Schedule send" }).click();
-    await page.getByRole("menuitem", { name: /Pick date/ }).click();
-    const picker = page.getByRole("dialog", { name: "Schedule send" });
-    const input = picker.getByRole("textbox", { name: /time/i });
-    await input.fill("1620");
-    await input.press("Tab");
-    const displayed = await input.inputValue();
-    expect(displayed).toMatch(/^0?4:20/);
-    // Intl can use different spaces for display and for day-period parts.
-    for (const [minute, space] of [
-      ["21", " "],
-      ["22", "\u202f"],
-      ["23", "\u00a0"],
-    ]) {
-      const edited = displayed.replace(":20", `:${minute}`);
-      await input.fill(edited.replace(/\s/g, space));
+    test("editing minutes keeps the displayed day period", async ({
+      page,
+      app,
+    }) => {
+      await page.addInitScript(() =>
+        localStorage.setItem(
+          "buzz-clock.v1",
+          JSON.stringify({ hourCycle: "h12" }),
+        ),
+      );
+      await page.goto(app.origin);
+      await page.getByRole("button", { name: "Alpha", exact: true }).click();
+      await page
+        .getByRole("textbox", { name: /^Message/ })
+        .fill("Schedule check");
+      await page.getByRole("button", { name: "Schedule send" }).click();
+      await page.getByRole("menuitem", { name: /Pick date/ }).click();
+      const picker = page.getByRole("dialog", { name: "Schedule send" });
+      const input = picker.getByRole("textbox", { name: /time/i });
+      await input.fill("1620");
       await input.press("Tab");
-      await expect(
-        picker.getByRole("button", { name: "Schedule", exact: true }),
-      ).toBeEnabled();
+      const displayed = await input.inputValue();
+      expect(displayed).toMatch(/4[.:]20/);
+      // Edit only the minutes first. Some day periods contain the separator.
+      const edited = displayed.replace("20", "21");
+      await input.fill(edited);
+      await input.press("Tab");
+      const schedule = picker.getByRole("button", {
+        name: "Schedule",
+        exact: true,
+      });
+      await expect(schedule).toBeEnabled();
       await expect(input).toHaveValue(edited);
-    }
+      if (locale !== "es-ES") return;
+      // Intl can use different spaces for display and for day-period parts.
+      for (const [minute, space] of [
+        ["22", " "],
+        ["23", "\u202f"],
+        ["24", "\u00a0"],
+      ]) {
+        const changed = displayed.replace("20", minute);
+        await input.fill(changed.replace(/\s/g, space));
+        await input.press("Tab");
+        await expect(schedule).toBeEnabled();
+        await expect(input).toHaveValue(changed);
+      }
+    });
   });
-});
 
 test.describe("with an image", () => {
   test.use({ scheduledSends: 4 });

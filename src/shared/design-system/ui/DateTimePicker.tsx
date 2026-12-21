@@ -101,35 +101,46 @@ function normalizeClock(text: string) {
     minute: "2-digit",
     hourCycle: "h23",
   }).formatToParts(0);
-  const unit = localParts.at(-1);
-  if (
-    unit?.type === "literal" &&
-    unit.value.trim() &&
-    result.endsWith(unit.value.trim())
-  )
-    result = result.slice(0, -unit.value.trim().length).trim();
   const formatter = new Intl.DateTimeFormat([], {
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
     timeZone: "UTC",
   });
+  // The period can precede the time and contain the separator itself
+  // (Sinhala “ප.ව. 4.20”). Match either period before touching punctuation.
+  let marker = "";
+  let parts = localParts;
   for (const hour of [1, 13]) {
-    const parts = formatter.formatToParts(new Date(Date.UTC(2020, 0, 1, hour)));
+    const clock = formatter.formatToParts(new Date(Date.UTC(2020, 0, 1, hour)));
     const period = clockSpaces(
-      parts.find((part) => part.type === "dayPeriod")?.value ?? "",
+      clock.find((part) => part.type === "dayPeriod")?.value ?? "",
     );
-    // Some clocks include a unit after the minutes, before the day period.
-    const suffix = parts[parts.findIndex((part) => part.type === "minute") + 1];
-    if (suffix?.type === "literal" && suffix.value.trim())
-      result = result.replace(suffix.value.trim(), "").trim();
-    if (period && (result.endsWith(period) || result.startsWith(period)))
-      result = result.replace(period, "").trim() + (hour === 1 ? " AM" : " PM");
-    const separator =
-      parts[parts.findIndex((part) => part.type === "hour") + 1]?.value;
-    if (separator && separator !== ":") result = result.replace(separator, ":");
+    if (period && (result.endsWith(period) || result.startsWith(period))) {
+      result = result.replace(period, "").trim();
+      marker = hour === 1 ? " AM" : " PM";
+      parts = clock;
+      break;
+    }
   }
-  return result;
+  // Match units only at the edges of the time. Even the separator can
+  // differ between a locale’s 12- and 24-hour clocks.
+  const literal = (index: number) => {
+    const part = parts[index];
+    return part?.type === "literal" ? clockSpaces(part.value) : "";
+  };
+  const hourIndex = parts.findIndex((part) => part.type === "hour");
+  const prefix = literal(hourIndex - 1).trim();
+  const suffix = literal(
+    parts.findIndex((part) => part.type === "minute") + 1,
+  ).trim();
+  if (prefix && result.startsWith(prefix))
+    result = result.slice(prefix.length).trim();
+  if (suffix && result.endsWith(suffix))
+    result = result.slice(0, -suffix.length).trim();
+  const separator = literal(hourIndex + 1);
+  if (separator && separator !== ":") result = result.replace(separator, ":");
+  return result + marker;
 }
 
 // Bare digits are a complete 24-hour clock reading only at four digits.
