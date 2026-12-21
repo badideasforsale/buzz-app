@@ -84,10 +84,15 @@ export type TimeEntry = {
   hourCycle: "h12" | "h23" | undefined;
 };
 
+// Intl may use different spaces in formatted times and day-period parts.
+const clockSpaces = (value: string) => value.replace(/[\u00a0\u202f]/g, " ");
+
 // Accept the digits, separator and day periods the device displays alongside
 // the portable keyboard forms. Ignore bidi marks inserted by Intl.
 function normalizeClock(text: string) {
-  let result = text.replace(/[\u061c\u200e\u200f]/g, "").trim();
+  let result = clockSpaces(text)
+    .replace(/[\u061c\u200e\u200f]/g, "")
+    .trim();
   const numbers = new Intl.NumberFormat();
   for (let n = 0; n < 10; n++)
     result = result.replaceAll(numbers.format(n), String(n));
@@ -111,7 +116,9 @@ function normalizeClock(text: string) {
   });
   for (const hour of [1, 13]) {
     const parts = formatter.formatToParts(new Date(Date.UTC(2020, 0, 1, hour)));
-    const period = parts.find((part) => part.type === "dayPeriod")?.value;
+    const period = clockSpaces(
+      parts.find((part) => part.type === "dayPeriod")?.value ?? "",
+    );
     // Some clocks include a unit after the minutes, before the day period.
     const suffix = parts[parts.findIndex((part) => part.type === "minute") + 1];
     if (suffix?.type === "literal" && suffix.value.trim())
