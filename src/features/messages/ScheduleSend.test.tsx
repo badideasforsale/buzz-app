@@ -1510,9 +1510,8 @@ it("keeps a typed minute blocked when a new day skips it", async () => {
   expect(submit).toBeEnabled();
 });
 
-it("keeps a local draft in the device zone as a DM roster settles", async () => {
+async function dmRosterPicker(settled: boolean) {
   const user = atWednesday();
-  let settled = false;
   const dm = dmSession("Pacific/Honolulu");
   const listeners = new Set<() => void>();
   const community = {
@@ -1530,15 +1529,39 @@ it("keeps a local draft in the device zone as a DM roster settles", async () => 
   await user.click(screen.getByRole("button", { name: "Schedule send" }));
   await user.click(await screen.findByRole("menuitem", { name: /Pick date/ }));
   const picker = await screen.findByRole("dialog", { name: "Schedule send" });
+  const update = (next: boolean) =>
+    act(() => {
+      settled = next;
+      for (const notify of listeners) notify();
+    });
+  return { user, picker, update };
+}
+
+it("keeps a DM zone search open across a membership handoff", async () => {
+  const { user, picker, update } = await dmRosterPicker(true);
+  const zone = await within(picker).findByRole("combobox");
+  zone.focus();
+  await user.keyboard("{Enter}");
+  const search = await screen.findByRole("combobox", { name: "Search" });
+  await user.type(search, "Tokyo");
+  for (const settled of [false, true]) {
+    update(settled);
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("Tokyo");
+    expect(zone).toHaveTextContent("Pacific/Honolulu");
+  }
+  await user.keyboard("{Enter}");
+  expect(zone).toHaveTextContent("Asia/Tokyo");
+});
+
+it("keeps a local draft in the device zone as a DM roster settles", async () => {
+  const { user, picker, update } = await dmRosterPicker(false);
   await user.click(within(picker).getByRole("button", { name: /June 10/ }));
   const input = within(picker).getByRole("textbox", { name: /time/i });
   fireEvent.change(input, { target: { value: "0920" } });
   const submit = within(picker).getByRole("button", { name: "Schedule" });
   expect(submit).toBeDisabled();
-  act(() => {
-    settled = true;
-    for (const notify of listeners) notify();
-  });
+  update(true);
   expect(await within(picker).findByRole("combobox")).toHaveTextContent(
     Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " "),
   );

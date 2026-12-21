@@ -84,10 +84,12 @@ export function TimeZoneField({
 export function TimeZonePicker({
   value,
   disabled = false,
+  onOpen,
   onChange,
 }: {
   value: string;
   disabled?: boolean;
+  onOpen?(): void;
   onChange(zone: string): void;
 }) {
   const device = new Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -113,7 +115,10 @@ export function TimeZonePicker({
       inputValue={search}
       onInputValueChange={setSearch}
       onOpenChange={(open) => {
-        if (open) setSearch("");
+        if (open) {
+          onOpen?.();
+          setSearch("");
+        }
       }}
       autoHighlight
       disabled={disabled}

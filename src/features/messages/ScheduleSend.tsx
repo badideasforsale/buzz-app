@@ -305,6 +305,7 @@ function ScheduleTimeForm({
       {showZone && (
         <div onFocusCapture={direct === false ? pinZone : undefined}>
           <TimeZonePicker
+            onOpen={pinZone}
             value={zone}
             disabled={pending}
             onChange={(next) => {
