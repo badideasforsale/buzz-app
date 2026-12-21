@@ -1,5 +1,7 @@
 import {
   useId,
+  useRef,
+  useLayoutEffect,
   useEffect,
   useEffectEvent,
   useState,
@@ -141,13 +143,23 @@ function SendTimes({
   value,
   zone,
   zones,
+  onOpen,
   direct,
 }: {
   value: Date;
   zone: string;
   zones: string[];
+  onOpen(): void;
   direct: boolean;
 }) {
+  const summary = useRef<HTMLDivElement>(null);
+  const panelOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (zones.length < 2 && panelOpen.current) {
+      panelOpen.current = false;
+      summary.current?.focus();
+    }
+  }, [zones.length]);
   const recipient = zones.length === 1 ? zones[0] : undefined;
   const hourCycle = clockHourCycle();
   const display = (timeZone?: string) =>
@@ -163,7 +175,13 @@ function SendTimes({
     });
   return (
     <>
-      <div role="status" className={`text-body-sm ${styles.times}`}>
+      <div
+        ref={summary}
+        aria-label="Send times"
+        tabIndex={-1}
+        role="status"
+        className={`text-body-sm ${styles.times}`}
+      >
         {(!recipient || !sameTimeZone(zone, recipient)) &&
           (zones.length < 2 ||
             !sameTimeZone(
@@ -185,7 +203,12 @@ function SendTimes({
         <strong>{display()}</strong>
       </div>
       {zones.length > 1 && (
-        <PopoverRoot>
+        <PopoverRoot
+          onOpenChange={(open) => {
+            panelOpen.current = open;
+            if (open) onOpen();
+          }}
+        >
           <PopoverTrigger
             render={<Button size="sm">{zones.length} shared time zones</Button>}
           />
@@ -236,12 +259,14 @@ function ScheduleTimeForm({
   const [draft, setDraft] = useState<TimeDraft>();
   // Pin the displayed zone on interaction, including month navigation.
   const [chosenZone, setZone] = useState<string>();
+  // A roster change may remove comparisons, never an editing zone. Only
+  // a direct recipient can supply a default for the whole conversation.
   const zone =
-    !zones && !loading
-      ? undefined
-      : (chosenZone ??
-        (zones?.length === 1 ? zones[0] : undefined) ??
-        Intl.DateTimeFormat().resolvedOptions().timeZone);
+    chosenZone ??
+    (direct ? zones?.[0] : undefined) ??
+    (zones || loading
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : undefined);
   const pinZone = () => {
     if (zone && !chosenZone) setZone(zone);
   };
@@ -276,7 +301,7 @@ function ScheduleTimeForm({
       }}
     >
       <PopoverTitle>{title}</PopoverTitle>
-      {zones && zone && (
+      {(zones || chosenZone) && zone && (
         <TimeZonePicker
           value={zone}
           disabled={pending}
@@ -327,12 +352,14 @@ function ScheduleTimeForm({
           value={time.value}
           zone={zone}
           zones={zones ?? []}
+          onOpen={pinZone}
           direct={!!direct}
         />
       ) : (
         <FutureTimeSummary
           time={time}
           verb="Sends"
+          showOffset
           hourCycle={clockHourCycle()}
         />
       )}

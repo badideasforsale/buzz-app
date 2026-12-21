@@ -102,7 +102,6 @@ export function FutureTimePicker({
   return (
     <DateTimePicker
       entry={entry}
-      key={timeZone}
       timeZone={timeZone}
       value={time.value}
       onChange={(next) => {
@@ -124,11 +123,13 @@ export function FutureTimePicker({
 export function FutureTimeSummary({
   time,
   verb,
+  showOffset = false,
   hourCycle,
 }: {
   time: FutureTime;
   /** Leads the line, such as "Sends". */
   verb: string;
+  showOffset?: boolean;
   hourCycle?: TimeEntry["hourCycle"];
 }) {
   const { value, valid, maxAhead } = time;
@@ -142,6 +143,7 @@ export function FutureTimeSummary({
             hour: "numeric",
             minute: "2-digit",
             ...(hourCycle ? { hourCycle } : {}),
+            ...(showOffset ? { timeZoneName: "shortOffset" } : {}),
           })} · ${zoneName(value)}`
         : maxAhead === undefined
           ? "Choose a time in the future."

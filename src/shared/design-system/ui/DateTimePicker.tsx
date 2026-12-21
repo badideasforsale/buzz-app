@@ -59,6 +59,8 @@ function slotsOf(
   return slots.sort((a, b) => a.getTime() - b.getTime());
 }
 
+const skippedTime = "This time is skipped on this date. Choose another time.";
+const outsideWindow = "Choose a time within the scheduling window.";
 const repeatedTime =
   "This time occurs twice. Choose an offset from the time list.";
 export type TimeDraft = {
@@ -90,6 +92,10 @@ function normalizeClock(text: string) {
   for (const hour of [1, 13]) {
     const parts = formatter.formatToParts(new Date(Date.UTC(2020, 0, 1, hour)));
     const period = parts.find((part) => part.type === "dayPeriod")?.value;
+    // Some clocks include a unit after the minutes, before the day period.
+    const suffix = parts[parts.findIndex((part) => part.type === "minute") + 1];
+    if (suffix?.type === "literal" && suffix.value.trim())
+      result = result.replace(suffix.value.trim(), "").trim();
     if (period && (result.endsWith(period) || result.startsWith(period)))
       result = result.replace(period, "").trim() + (hour === 1 ? " AM" : " PM");
     const separator =
@@ -184,6 +190,7 @@ function DayCalendar({
   const { min, max, step, timeZone } = range;
   return (
     <Calendar
+      key={timeZone}
       mode="single"
       timeZone={timeZone}
       // Midnight can repeat or disappear independently of the device clock.
@@ -275,7 +282,7 @@ function TimeButton({
   entry,
 }: {
   value: Date;
-  onChange(value: Date): void;
+  onChange(value: Date, typed?: boolean): void;
   range: Range;
   label: string;
   disabled: boolean;
@@ -419,15 +426,15 @@ function TimeButton({
     if (!first)
       return entry?.edit({
         ...next,
-        error: "This time is skipped on this date. Choose another time.",
+        error: skippedTime,
       });
     const allowed = matches.filter((slot) => !outOfRange(slot));
     if (!allowed[0])
       return entry?.edit({
         ...next,
-        error: "Choose a time within the scheduling window.",
+        error: outsideWindow,
       });
-    onChange(allowed[0]);
+    onChange(allowed[0], true);
     if (allowed.length > 1)
       return entry?.edit({
         ...next,
@@ -498,30 +505,45 @@ export function DateTimePicker({
     label,
     disabled,
   };
+  // A typed minute is explicit. If the calendar had to clamp it, validate
+  // the requested minute on the new date before enabling confirmation.
+  const typed = useRef(false);
+  function pickTime(next: Date, fromKeyboard = false) {
+    typed.current = fromKeyboard;
+    fields.onChange(next);
+  }
   function pickDay(next: Date) {
     if (
       entry &&
       !entry.draft?.error &&
       calendarDate(next) !== calendarDate(fields.value)
     ) {
-      const minute = minuteOfDay(next);
-      const occurrences = slotsOf(next, step, timeZone, minute).filter(
-        (slot) =>
-          minuteOfDay(slot) === minute &&
-          (!min || slot >= min) &&
-          (!max || slot <= max),
+      const target = typed.current ? fields.value : next;
+      const minute = minuteOfDay(target);
+      const matches = slotsOf(next, step, timeZone, minute).filter(
+        (slot) => minuteOfDay(slot) === minute,
       );
+      const allowed = matches.filter(
+        (slot) => (!min || slot >= min) && (!max || slot <= max),
+      );
+      const error = !matches.length
+        ? skippedTime
+        : !allowed.length
+          ? outsideWindow
+          : allowed.length > 1
+            ? repeatedTime
+            : undefined;
       entry.edit(
-        occurrences.length > 1
+        error
           ? {
               day: calendarDate(next),
               zone: timeZone,
-              text: next.toLocaleTimeString([], {
+              error,
+              text: target.toLocaleTimeString([], {
                 hour: "numeric",
                 minute: "2-digit",
                 ...(entry.hourCycle ? { hourCycle: entry.hourCycle } : {}),
               }),
-              error: repeatedTime,
             }
           : undefined,
       );
@@ -536,14 +558,14 @@ export function DateTimePicker({
         data-buzz-ui=""
       >
         <DayButton {...fields} onChange={pickDay} />
-        <TimeButton {...fields} entry={entry} />
+        <TimeButton {...fields} onChange={pickTime} entry={entry} />
       </div>
     );
   return (
     <div className="buzz-date-time-picker" data-buzz-ui="">
       <DayCalendar {...fields} onChange={pickDay} />
       <Field label="Time" controlId={timeId}>
-        <TimeButton {...fields} id={timeId} entry={entry} />
+        <TimeButton {...fields} onChange={pickTime} id={timeId} entry={entry} />
       </Field>
     </div>
   );

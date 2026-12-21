@@ -946,7 +946,10 @@ it("keeps the recipient default when tabbing while inventory loads", async () =>
     .getByRole("button", { name: /June 12/ })
     .focus();
   await user.tab();
+  const field = within(picker).getByRole("textbox", { name: /time/i });
+  field.focus();
   act(() => publish("idle"));
+  expect(field).toHaveFocus();
   expect(await within(picker).findByRole("combobox")).toHaveTextContent(
     "Asia/Tokyo",
   );
@@ -1115,13 +1118,25 @@ it.each([2, 20, 21, undefined])(
               ? "America/New_York"
               : i === 1
                 ? "US/Eastern"
-                : "Asia/Tokyo",
+                : i === 3
+                  ? "Europe/Paris"
+                  : "Asia/Tokyo",
         },
       ]),
     );
     const reads: string[] = [];
+    let inventory = { identities: [{ pubkey: "member3" }], pending: false };
+    const changes = new Set<() => void>();
     const channelSession = {
       ...session,
+      agentChoices: {
+        snapshot: () => inventory,
+        retain: noop,
+        subscribe: (f: () => void) => {
+          changes.add(f);
+          return () => changes.delete(f);
+        },
+      },
       viewer: "me",
       channels: { ...session.channels, list: () => ({ channels: [channel] }) },
       profiles: {
@@ -1151,6 +1166,9 @@ it.each([2, 20, 21, undefined])(
     expect(picker).toHaveTextContent(/some.*unavailable/i);
     expect(reads).toHaveLength(count);
     if (count === 2) {
+      expect(within(picker).getByRole("combobox")).toHaveTextContent(
+        Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " "),
+      );
       expect(picker).toHaveTextContent("America/New York");
       expect(
         within(picker).queryByRole("button", { name: /shared time zones/i }),
@@ -1181,6 +1199,21 @@ it.each([2, 20, 21, undefined])(
     }
     await user.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
+    await user.keyboard("{Enter}");
+    const region = await screen.findByRole("region", { name: "Local times" });
+    region.focus();
+    act(() => {
+      inventory = {
+        identities: peers.slice(2).map((pubkey) => ({ pubkey })),
+        pending: false,
+      };
+      for (const notify of changes) notify();
+    });
+    await waitFor(() =>
+      expect(
+        within(picker).getByRole("status", { name: "Send times" }),
+      ).toHaveFocus(),
+    );
     expect(reads).toHaveLength(count);
   },
 );
@@ -1225,4 +1258,104 @@ it("shows channel zones when rescheduling from the Scheduled page", async () => 
   expect(
     await screen.findByRole("button", { name: /2 shared time zones/i }),
   ).toBeEnabled();
+});
+
+it("does not use a prior roster or reinterpret a skipped minute after a directory reset", async () => {
+  const user = atWednesday();
+  vi.setSystemTime(new Date("2027-03-10T12:00Z"));
+  const peers = Array.from({ length: 11 }, (_, i) => `member${i}`);
+  const profiles = new Map(
+    peers.map((id) => [id, { name: id, tz: "America/New_York" }]),
+  );
+  let channel = {
+    id: "c1",
+    channelType: "stream",
+    members: ["me", ...peers],
+    cached: false,
+  };
+  let status = "transition";
+  let generation = 0;
+  const listeners = new Set<() => void>();
+  function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+  const publish = () =>
+    act(() => {
+      for (const notify of listeners) notify();
+    });
+  const reads: string[] = [];
+  const community = {
+    ...session,
+    viewer: "me",
+    channels: {
+      ...session.channels,
+      subscribeList: subscribe,
+      list: () => ({ channels: [channel] }),
+      membership: () => ({ status }),
+    },
+    profiles: {
+      ...session.profiles,
+      subscribe,
+      generation: () => generation,
+      snapshot: () => profiles,
+      ensure: async (ids: string[]) => {
+        reads.push(...ids);
+      },
+    },
+  } as unknown as RelaySession;
+  render(<Schedule scheduled={scheduler()} session={community} />);
+  await user.click(screen.getByRole("button", { name: "Schedule send" }));
+  await user.click(await screen.findByRole("menuitem", { name: /Pick date/ }));
+  const picker = await screen.findByRole("dialog", { name: "Schedule send" });
+  expect(reads).toHaveLength(0);
+  expect(within(picker).queryByRole("combobox")).toBeNull();
+  status = "settled";
+  channel = { ...channel, cached: true };
+  publish();
+  expect(reads).toHaveLength(0);
+  channel = { ...channel, cached: false };
+  publish();
+  expect(reads).toHaveLength(11);
+  status = "unknown";
+  publish();
+  expect(within(picker).queryByRole("combobox")).toBeNull();
+  status = "settled";
+  publish();
+  const zone = await within(picker).findByRole("combobox");
+  await user.click(zone);
+  await user.type(
+    await screen.findByRole("combobox", { name: "Search" }),
+    "New York",
+  );
+  await user.click(
+    await screen.findByRole("option", { name: /America\/New York/ }),
+  );
+  await user.click(within(picker).getByRole("button", { name: /March 14/ }));
+  const input = within(picker).getByRole("textbox", { name: /time/i });
+  fireEvent.change(input, { target: { value: "0220" } });
+  const submit = within(picker).getByRole("button", { name: "Schedule" });
+  expect(submit).toBeDisabled();
+  generation++;
+  publish();
+  expect(reads).toHaveLength(11);
+  expect(submit).toBeDisabled();
+  expect(within(picker).getByRole("combobox")).toHaveTextContent(
+    "America/New York",
+  );
+  expect(picker).toHaveTextContent(/limit/i);
+});
+
+it("keeps a typed minute blocked when a new day skips it", async () => {
+  const { user, input, submit, picker } = await typedPicker(
+    "2027-03-10T12:00Z",
+    /March 13/,
+  );
+  await user.click(input);
+  await user.keyboard("0220");
+  await user.click(within(picker).getByRole("button", { name: /March 14/ }));
+  expect(submit).toBeDisabled();
+  expect(input).toHaveAccessibleDescription(/skipped/);
+  await user.click(within(picker).getByRole("button", { name: /March 15/ }));
+  expect(submit).toBeEnabled();
 });

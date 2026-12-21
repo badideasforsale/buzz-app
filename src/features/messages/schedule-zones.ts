@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { profileTimeZone, sameTimeZone } from "../profiles/local-time";
+import { profileTimeZone, canonicalTimeZone } from "../profiles/local-time";
 import { useProfileGeneration } from "../relay/react";
 import type { RelaySession } from "../relay/session";
 import type { ChannelSummary } from "../relay/contracts";
@@ -58,8 +58,19 @@ export function useScheduleZones(conversation?: Conversation) {
         .list()
         .channels.find((item) => item.id === conversation?.channelId),
   );
+  // The roster can still contain the previous authority’s members during a
+  // handoff. Observe status separately even when the summary stays identical.
+  const settled = useSyncExternalStore(
+    session?.channels.subscribeList ?? noSubscription,
+    () =>
+      !session?.channels.membership ||
+      (!!channel &&
+        session.channels.membership(channel.id)?.status === "settled"),
+  );
   const scope =
-    !channel && conversation ? unknown : audience(channel, session?.viewer);
+    (!channel && conversation) || !settled
+      ? unknown
+      : audience(channel, session?.viewer);
   const roster = typeof scope === "object" ? scope : undefined;
   const profiles = roster ? session?.profiles : undefined;
   const generation = useProfileGeneration(profiles);
@@ -67,7 +78,7 @@ export function useScheduleZones(conversation?: Conversation) {
     profiles?.subscribe ?? noSubscription,
     () => profiles?.snapshot(),
   );
-  const agents = roster?.direct ? session?.agentChoices : undefined;
+  const agents = roster ? session?.agentChoices : undefined;
   const inventory = useSyncExternalStore(
     agents?.subscribe ?? noSubscription,
     () => agents?.snapshot(),
@@ -118,7 +129,10 @@ export function useScheduleZones(conversation?: Conversation) {
 
   if (!roster) return { note: typeof scope === "string" ? scope : undefined };
   const done = result?.key === key && result?.generation === generation;
-  if (done && result?.limited) return { note: tooMany };
+  if (done && result?.limited)
+    return {
+      note: "Time zone lookup limit reached. Reopen the picker to refresh.",
+    };
   const zones: string[] = [];
   let missing = false;
   for (const id of roster.keys) {
@@ -131,27 +145,24 @@ export function useScheduleZones(conversation?: Conversation) {
       continue;
     const zone = profileTimeZone(profile?.tz);
     if (!zone) missing = true;
-    else if (!zones.some((other) => sameTimeZone(other, zone)))
-      zones.push(zone);
+    else {
+      const name = roster.direct ? zone : canonicalTimeZone(zone);
+      if (!zones.includes(name)) zones.push(name);
+    }
   }
-  if (roster.direct) {
-    const id = roster.keys[0];
-    const profile = id ? snapshot?.get(id) : undefined;
-    if (
-      profile?.isAgent ||
-      profile?.ownerPubkey ||
-      inventory?.identities.some((item) => item.pubkey === id)
-    )
-      return {};
-    if (inventory?.pending || (!done && !zones.length))
-      return { loading: true };
-  }
+  if (roster.direct && !missing && !zones.length) return {};
+  if (roster.direct && (inventory?.pending || (!done && !zones.length)))
+    return { loading: true, note: "Checking the recipient’s time zone…" };
+  zones.sort();
   return {
     zones,
     direct: roster.direct,
-    note:
-      !roster.direct && missing
-        ? "Some members’ time zones are unavailable."
-        : undefined,
+    note: missing
+      ? !done
+        ? "Checking shared time zones…"
+        : roster.direct
+          ? "No shared time zone available."
+          : "Some members’ time zones are unavailable."
+      : undefined,
   };
 }

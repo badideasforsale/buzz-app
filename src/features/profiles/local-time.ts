@@ -28,7 +28,7 @@ export function sameTimeZone(a: string, b: string): boolean {
 
 // The comparison runs on every render that shows it; a name resolves once.
 const canonicalZones = new Map<string, string>();
-function canonicalTimeZone(zone: string): string {
+export function canonicalTimeZone(zone: string): string {
   let canonical = canonicalZones.get(zone);
   if (canonical === undefined) {
     try {
