@@ -802,11 +802,20 @@ it.each([
   expect(within(picker).queryByRole("combobox")).toBeNull();
 });
 
-it.each(["untouched", "chosen", "navigated", "no profile"] as const)(
+it.each(["untouched", "chosen", "navigated", "no profile", "resize"] as const)(
   "loads metadata for a verified-only DM profile (%s)",
   async (scenario) => {
     const user = atWednesday();
     const listeners = new Set<() => void>();
+    let compact = false;
+    const media = {
+      get matches() {
+        return compact;
+      },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    };
+    if (scenario === "resize") vi.stubGlobal("matchMedia", () => media);
     const profiles = new Map();
     profiles.set("peer", { name: "Alex", verified: { name: "Alex" } });
     let resolve!: () => void;
@@ -837,7 +846,7 @@ it.each(["untouched", "chosen", "navigated", "no profile"] as const)(
       await screen.findByRole("menuitem", { name: /Pick date/ }),
     );
     const picker = await screen.findByRole("dialog", { name: "Schedule send" });
-    if (scenario === "untouched")
+    if (scenario === "untouched" || scenario === "resize")
       within(picker)
         .getByRole("button", { name: /June 12/ })
         .focus();
@@ -856,18 +865,38 @@ it.each(["untouched", "chosen", "navigated", "no profile"] as const)(
       resolve();
       await loaded;
     });
+    if (scenario === "resize") {
+      compact = true;
+      act(() => {
+        for (const notify of listeners) notify();
+      });
+    }
     if (scenario === "untouched") {
       expect(
         within(picker).getByRole("button", { name: /June 12/ }),
       ).toHaveFocus();
       await user.tab();
+      const time = within(picker).getByRole("textbox", { name: /time/i });
+      time.focus();
+      await user.tab({ shift: true });
+      const selected = new Date(
+        WEDNESDAY.getTime() + 3600000,
+      ).toLocaleDateString("en-US", {
+        timeZone: "Pacific/Auckland",
+        day: "numeric",
+      });
+      expect(
+        within(picker).getByRole("button", {
+          name: new RegExp(`June ${selected}th`),
+        }),
+      ).toHaveFocus();
     }
     if (scenario === "navigated")
       expect(
         within(picker).getByRole("button", { name: /July 12/ }),
       ).toHaveFocus();
     expect(within(picker).getByRole("combobox")).toHaveTextContent(
-      scenario !== "untouched"
+      scenario !== "untouched" && scenario !== "resize"
         ? Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " ")
         : "Pacific/Auckland",
     );
@@ -1118,6 +1147,26 @@ it("rechecks a skipped minute when the date changes", async () => {
   );
 });
 
+it("keeps the draft day when changing zones across midnight after a skipped time", async () => {
+  const { user, input, picker, submit, onSchedule } = await typedPicker(
+    "2027-03-10T12:00Z",
+    /March 14/,
+  );
+  fireEvent.change(input, { target: { value: "2320" } });
+  fireEvent.change(input, { target: { value: "0220" } });
+  expect(submit).toBeDisabled();
+  await user.click(within(picker).getByRole("combobox"));
+  await user.type(
+    await screen.findByRole("combobox", { name: "Search" }),
+    "Tokyo",
+  );
+  await user.click(await screen.findByRole("option", { name: /Asia\/Tokyo/ }));
+  await user.click(submit);
+  expect(onSchedule).toHaveBeenCalledWith(
+    Date.parse("2027-03-13T17:20Z") / 1000,
+  );
+});
+
 it("resolves a repeated minute after a zone change", async () => {
   const { user, input, picker, submit, onSchedule } = await typedPicker(
     "2027-11-03T12:00Z",
@@ -1136,7 +1185,7 @@ it("resolves a repeated minute after a zone change", async () => {
   );
 });
 
-it.each([2, 20, 21, undefined])(
+it.each([2, 19, 20, 21, undefined])(
   "bounds channel profile reads for %s other members",
   async (count) => {
     const user = atWednesday();
@@ -1163,7 +1212,9 @@ it.each([2, 20, 21, undefined])(
       ]),
     );
     const reads: string[] = [];
-    let inventory = { identities: [{ pubkey: "member3" }], pending: false };
+    let inventory = { identities: [{ pubkey: "member3" }], pending: true };
+    let settled = true;
+    const rosterChanges = new Set<() => void>();
     const changes = new Set<() => void>();
     const channelSession = {
       ...session,
@@ -1176,7 +1227,15 @@ it.each([2, 20, 21, undefined])(
         },
       },
       viewer: "me",
-      channels: { ...session.channels, list: () => ({ channels: [channel] }) },
+      channels: {
+        ...session.channels,
+        list: () => ({ channels: [channel] }),
+        membership: () => ({ status: settled ? "settled" : "transition" }),
+        subscribeList: (notify: () => void) => {
+          rosterChanges.add(notify);
+          return () => rosterChanges.delete(notify);
+        },
+      },
       profiles: {
         ...session.profiles,
         snapshot: () => profiles,
@@ -1191,6 +1250,23 @@ it.each([2, 20, 21, undefined])(
       await screen.findByRole("menuitem", { name: /Pick date/ }),
     );
     const picker = await screen.findByRole("dialog", { name: "Schedule send" });
+    if (count === 19) {
+      // Drop coverage while the trigger has focus, before any other edits.
+      act(() =>
+        within(picker)
+          .getByRole("button", { name: /2 shared time zones/i })
+          .focus(),
+      );
+      act(() => {
+        settled = false;
+        for (const notify of rosterChanges) notify();
+      });
+      expect(
+        within(picker).getByRole("status", { name: "Send times" }),
+      ).toHaveFocus();
+      expect(reads).toHaveLength(count);
+      return;
+    }
     await user.click(within(picker).getByRole("button", { name: /June 12/ }));
     const input = within(picker).getByRole("textbox", { name: /time/i });
     fireEvent.change(input, { target: { value: "1620" } });
@@ -1236,7 +1312,11 @@ it.each([2, 20, 21, undefined])(
       );
     }
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(trigger).toHaveFocus());
+    await waitFor(() =>
+      expect(
+        within(picker).getByRole("button", { name: /2 shared time zones/i }),
+      ).toHaveFocus(),
+    );
     await user.keyboard("{Enter}");
     const region = await screen.findByRole("region", { name: "Local times" });
     region.focus();

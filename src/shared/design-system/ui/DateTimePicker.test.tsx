@@ -182,21 +182,25 @@ it("keeps Santiago’s selected day when Sydney changes clocks", () => {
   ).toHaveAttribute("aria-selected", "true");
 });
 
-it("keeps the chosen minute when only the second occurrence is allowed", async () => {
-  const user = userEvent.setup();
-  const change = vi.fn();
-  render(
-    <DateTimePicker
-      timeZone="America/New_York"
-      step={15}
-      min={new Date("2027-11-07T05:50Z")}
-      value={new Date("2027-11-08T06:30Z")}
-      onChange={change}
-    />,
-  );
-  await user.click(screen.getByRole("button", { name: /November 7th,/ }));
-  expect(change).toHaveBeenCalledWith(new Date("2027-11-07T06:30Z"));
-});
+it.each([false, true])(
+  "keeps the chosen minute when only the second occurrence is allowed (local: %s)",
+  async (local) => {
+    vi.stubEnv("TZ", "America/New_York");
+    const user = userEvent.setup();
+    const change = vi.fn();
+    render(
+      <DateTimePicker
+        timeZone={local ? undefined : "America/New_York"}
+        step={15}
+        min={new Date("2027-11-07T05:50Z")}
+        value={new Date("2027-11-08T06:30Z")}
+        onChange={change}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /November 7th,/ }));
+    expect(change).toHaveBeenCalledWith(new Date("2027-11-07T06:30Z"));
+  },
+);
 
 it.each([
   ["2027-01-31", /January 31st/, "{PageDown}", /February 28th, 2027/],

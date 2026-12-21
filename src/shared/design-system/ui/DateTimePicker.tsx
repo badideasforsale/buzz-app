@@ -1,5 +1,11 @@
 import { defaultDateLib, TZDate } from "react-day-picker";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { CaretDownIcon } from "../icons";
 import { Input } from "./Input";
 import { InputGroup } from "./InputGroup";
@@ -202,8 +208,12 @@ function DayCalendar({
   autoFocus?: boolean;
 }) {
   const { min, max, step, timeZone } = range;
+  // A resize or dismiss can unmount a focused day without firing blur.
+  const releaseFocus = useEffectEvent(() => range.onDayFocus?.(false));
+  useLayoutEffect(() => () => releaseFocus(), []);
   return (
     <Calendar
+      key={timeZone}
       mode="single"
       onDayFocus={() => range.onDayFocus?.(true)}
       onDayBlur={() => range.onDayFocus?.(false)}
@@ -229,13 +239,6 @@ function DayCalendar({
           onChange(clamp(value, step, min, max, timeZone), target);
           return;
         }
-        if (!timeZone) {
-          // Local-only callers retain the native clock’s gap adjustment.
-          const local = new Date(target);
-          local.setHours(value.getHours(), value.getMinutes(), 0, 0);
-          onChange(clamp(local, step, min, max), target);
-          return;
-        }
         const minute = minuteOfDay(value);
         const choices = slotsOf(target, step, timeZone, minute);
         // The first occurrence can be too early while the second is allowed.
@@ -245,6 +248,13 @@ function DayCalendar({
             (!min || slot >= min) &&
             (!max || slot <= max),
         );
+        if (!timeZone && !allowed) {
+          // Local-only callers retain the native clock’s gap adjustment.
+          const local = new Date(target);
+          local.setHours(value.getHours(), value.getMinutes(), 0, 0);
+          onChange(clamp(local, step, min, max), target);
+          return;
+        }
         // A skipped minute moves to the next available choice on that day.
         const next =
           allowed ??
@@ -433,6 +443,13 @@ function TimeButton({
     if (draft.day === day && draft.zone === timeZone) {
       if (!draft.error && input.current !== document.activeElement)
         entry?.edit(undefined);
+      return;
+    }
+    // An unresolved draft has a wall date, not an instant. The previous
+    // valid instant can be on a different day in the newly selected zone.
+    if (draft.error && draft.zone !== timeZone && draft.day !== day) {
+      const date = slotsOf(new TZDate(draft.day, "UTC"), 60, timeZone, 720)[0];
+      if (date) onChange(date);
       return;
     }
     if (draft.error) typeTime(draft.text, true);

@@ -157,17 +157,16 @@ export function useScheduleZones(conversation?: Conversation) {
   if (roster.direct && (inventory?.pending || (!done && !zones.length)))
     return { loading: true, note: "Checking the recipient’s time zone…" };
   zones.sort();
-  return {
-    zones,
-    direct: roster.direct,
-    note: inventory?.pending
-      ? "Agent information is incomplete."
-      : missing
-        ? !done
-          ? "Checking shared time zones…"
-          : roster.direct
-            ? "No shared time zone available."
-            : "Some members’ time zones are unavailable."
-        : undefined,
-  };
+  const notes: string[] = [];
+  if (missing) {
+    if (!done) notes.push("Checking shared time zones…");
+    else
+      notes.push(
+        roster.direct
+          ? "No shared time zone available."
+          : "Some members’ time zones are unavailable.",
+      );
+  }
+  if (inventory?.pending) notes.push("Shared zones may include agents.");
+  return { zones, direct: roster.direct, note: notes.join(" ") || undefined };
 }

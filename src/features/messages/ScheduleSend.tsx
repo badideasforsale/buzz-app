@@ -143,13 +143,13 @@ function SendTimes({
   value,
   zone,
   zones,
-  onOpen,
+  onInteract,
   direct,
 }: {
   value: Date;
   zone: string;
   zones: string[];
-  onOpen(): void;
+  onInteract(): void;
   direct: boolean;
 }) {
   const summary = useRef<HTMLDivElement>(null);
@@ -208,12 +208,13 @@ function SendTimes({
         <PopoverRoot
           onOpenChange={(open) => {
             panelOpen.current = open;
-            if (open) onOpen();
+            if (open) onInteract();
           }}
         >
           <PopoverTrigger
             onFocus={() => {
               triggerFocused.current = true;
+              onInteract();
             }}
             onBlur={() => {
               triggerFocused.current = false;
@@ -370,7 +371,7 @@ function ScheduleTimeForm({
           value={time.value}
           zone={zone}
           zones={zones ?? []}
-          onOpen={pinZone}
+          onInteract={pinZone}
           direct={!!direct}
         />
       ) : (
