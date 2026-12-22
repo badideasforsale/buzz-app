@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Checkbox } from "../../shared/design-system/ui/Checkbox";
 import { Combobox } from "../../shared/design-system/ui/Combobox";
 
+import styles from "./TimeZoneField.module.css";
+
 export const zoneLabel = (zone: string) => zone.replaceAll("_", " ");
 
 // Renamed zones some engines still list only by their old name (V8 lists
@@ -60,23 +62,29 @@ export function TimeZoneField({
   const shown = value ?? fallback ?? device;
   return (
     <div className="grid gap-2">
-      <Checkbox
-        label="Show my local time on my profile"
-        checked={value !== undefined}
-        disabled={disabled}
-        onCheckedChange={(checked) => onChange(checked ? shown : undefined)}
-      />
+      <div className={styles.row}>
+        <div className="min-w-0 flex-1">
+          <TimeZonePicker
+            value={shown}
+            disabled={disabled || value === undefined}
+            onChange={onChange}
+          />
+        </div>
+        <div className={styles.visibility}>
+          <Checkbox
+            label="Show on profile"
+            checked={value !== undefined}
+            disabled={disabled}
+            onCheckedChange={(checked) => onChange(checked ? shown : undefined)}
+          />
+        </div>
+      </div>
       {byDefault && value !== undefined && (
         <p className="text-caption text-secondary">
           This device’s time zone is shared by default. Uncheck and save to stop
           sharing it.
         </p>
       )}
-      <TimeZonePicker
-        value={shown}
-        disabled={disabled || value === undefined}
-        onChange={onChange}
-      />
     </div>
   );
 }

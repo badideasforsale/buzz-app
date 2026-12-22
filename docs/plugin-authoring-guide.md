@@ -133,6 +133,7 @@ Each line is the main call. Read the types for every field.
 | `conversationFocus` (optional, preview) | The conversation the owner has in view, including a chat or thread in a Channels side tab, and opening a chat beside it | `ctx.reflect.get("conversationFocus")?.snapshot()` gives `{ scope, channelId, threadId?, pane: "main" \| "side" }`, or `undefined` while no conversation is on screen; `subscribe(listener)` tells you when it changes. The side tab counts while the owner works in the side pane. A page's tab from `ctx.conversation.ui.Tabs`, such as a chat or thread opened in Activity, counts as a side tab while it is selected and visible, if the page passes its `navigation` to `Tabs`; `threadId` is the thread's root. `openInSide({ scope, channelId })` opens or selects that chat's side tab and returns `false` when Channels isn't showing a conversation in that community. Fall back to `navigation`'s entry when the service is missing. |
 | `notices` (optional) | A notice on any page, with up to three buttons | `await ctx.reflect.get("notices")?.show({ title, description?, actions? }, { signal? })` resolves with the picked action's `id`, or `undefined` if dismissed or aborted. Proceed only on an allow `id`. Pass a tool call's `client.signal` to ask the owner before it runs. |
 | `deviceSettings` (optional) | Buzz's own preferences on this device: appearance, clock, names, conversations | `const settings: DeviceSettings \| undefined = ctx.reflect.get("deviceSettings")`, with `DeviceSettings` from `@buzz/author`; `settings?.list()` gives each `{ key, description, schema, value, saved }`; `settings.get(key)`; `settings.set(key, value)` needs `host.deviceSettingWrites: true` in the manifest, takes exactly a schema value, and throws otherwise; reading and subscribing need no grant; `ctx.effect(() => settings.subscribe(listener))` calls `listener()` on any change, including from Settings and other windows, and the effect stops it with the plugin. These are the settings agents change with `settings_set`; change them only when the person asks. Omit `deviceSettingWrites` rather than set it to `false`: a host that doesn't know the key refuses the manifest. The grant tells the owner at install and gates `set`; it is a disclosure and review gate, not a sandbox, since plugins run in the app's JavaScript. It guards against other plugins only as far as they can't reach a granted plugin's scope. A plugin that provides an agent type can also change these settings through its agents' `settings_set`, without the grant. |
+| `githubPulls` (optional) | Pull request states the bundled GitHub plugin holds | Take it with `ctx.inject(["githubPulls"], …)` so you start without it and rebind when GitHub is turned off and on. `prState(url, { details? })` gives what `github_pr_state` would answer, from what the app already read, or `undefined`; `subscribe(listener)` calls back when any held state changes. Neither reads GitHub. `watch(url, listener)` keeps a pull request read while you show it, as a link in a message is, and returns the release; call it when the pull request leaves the screen. Every watch ends when GitHub is turned off. Check that `watch` exists first; older hosts lack it. `addManualChecks(names)` names checks that stay pending until a person acts, such as an approval gate or a contributor agreement. Give each check run's `name` or commit status's `context` exactly, without the workflow GitHub's pages can put in front (`review-gate`, not `CI / review-gate`). Agents' pull request watches then report CI without waiting for them, and still don't call the pull request ready to merge. It returns the release, so wrap it: `scope.effect(() => scope.githubPulls.addManualChecks(["review-gate"]))`. Check that `addManualChecks` exists first; on older hosts those watches wait for every check. |
 | `ui` (optional) | The host's own controls | `Button`, `Input`, `Field`, `Switch`, `Dialog`; on newer hosts `Menu` (check `ui.Menu`), and with `ui.Select` also `Avatar`, `Badge`, `CountBadge`, `Tabs`, `Tooltip`, `PreviewCard`, `Checkbox`, `RadioGroup`, `SettingsGroup`, `SettingsGroupExpand`, `PreferenceRow`, `EmptyState` and `LoadingRegion`; with `ui.Accordion` also `AlertDialog`, `Popover`, `SearchField`, `AvatarStack`, `IconButton`, `SplitButton`, `ValueChip`, `KeyboardShortcut`, `PanelHeader` (for a page, not a panel) and `SwitchPreferenceRow`; with `ui.MessageListRow` also Buzz's composite views: `MessageListRow` (a message in a list, as Activity draws it), `NavigationItem`, `IdentityRow`, `UserStatus` (a person's status by `pubkey`, read from the current community) and `RelativeTime`. For in-page navigation use `Tabs variant="navigation"`, or `NavigationItem` rows with `selected` on the current one. `Menu` takes `items` (`label`, `onSelect`, `tone: "destructive"`, `disabled`), a `label` or `aria-label`, `icon` and `align`. An icon-only `Menu` or `Popover` trigger shows its name as the host's tooltip. Pass `tooltip` (a string or element, such as the name and what it does) to show that instead, rather than wrapping the control in your own `Tooltip`: the host hides the trigger's tooltip while the popup is open and gives it to screen readers. `tooltip: false` shows none. Older hosts show the name. When `ui.menuItemKinds === true`, items may also set `description` or a `kind`; see [Menu items](#menu-items). `SplitButton` takes the same `items`. Props are in `PluginUi` in the author types; values of the wrong type fall back to the default. Fall back to plain elements when a control is missing. On hosts with `ui.toast`, `Button` also takes `size: "xs"`, `variant: "outline-subtle"` and `shape` (`capsule` or `control`), and `IconButton` takes `size: "xs"`; older hosts draw the defaults. `ui.toast({ message, tone?, action?: { label, onClick }, duration? })` shows a host toast, such as one with Undo, and returns a function that closes it, or `undefined` when nothing showed. |
 | `host` | Commands, HTTPS, processes, files | Needs `manifest.host`, below |
 
@@ -915,6 +916,67 @@ model ID (up to 200 characters). Buzz attaches the model-unavailable tag so the
 owner can switch models inline from the reply; older hosts ignore
 `modelUnavailable` and post `text` without the tag.
 
+### Minimize a rendered message
+
+Check `ctx.conversation.minimizedMessages === true` before relying on minimized
+renderers, per-message gutter badges or viewer exemptions. Older hosts ignore
+`minimized`, keep rendering the full component, and may omit both the policy
+method and the message passed to a gutter badge.
+
+The first matching message renderer can supply a single-line presentation for
+**Compact rows** and **Gutter marks**. A multiline plain-text fallback is fine.
+For example, a calendar renderer can use the loaded root's title flag for replies.
+
+```tsx
+ctx.conversation.registerMessage({
+  id: "invitation",
+  title: "Invitation",
+  matches: isInvitation,
+  component: Invitation,
+  minimized: {
+    eligible: (message, { layout, threadRoot }) =>
+      layout === "thread" ? !!threadRoot?.threadTitle : !!message.threadTitle,
+    title: message => invitationName(message),
+    badge: ({ message }) => <CalendarBadge date={inviteDate(message)} />,
+    subscribe: listener => calendar.subscribe(listener),
+  },
+});
+
+ctx.conversation.registerMinimizationPolicy?.({
+  id: "invitees",
+  keepExpanded: ({ viewer, message }) =>
+    !!viewer && isInvitation(message) && awaitingReply(message, viewer),
+  subscribe: listener => calendar.subscribe(listener),
+});
+```
+
+`eligible` defaults to `!!message.threadTitle`. A throw leaves the card full
+size. Buzz considers timeline messages (including Solo) and first-level thread
+replies without replies of their own. The root itself stays visible. The host
+keeps delivery failures and special rows such as forwards and details in their
+usual presentation. This changes only the local view and writes no tags.
+
+`title` supplies plain text for the line, previews and accessible name. Missing,
+blank or failed titles use the host's text or attachment summary. A missing or
+failed badge falls back to the matching gutter badge, then the thread icon.
+Activating the line or preview opens the card inline unless the renderer's
+`open(message)` returns exactly `true`, even if a gutter mark has its own
+destination. Notify `subscribe` listeners when the title or eligibility changes.
+
+Plain Solo titles without replies also expand inline, including response controls.
+A matching gutter mark can handle activation by returning `true` from `open`.
+This doesn't enable starting threads in Solo. Titles with replies still open
+their existing threads.
+
+Policies can keep a card or ordinary title full size with its response controls.
+`keepExpanded` receives the message, viewer public key (possibly undefined),
+layout and optional thread root. Buzz checks policies in ascending
+`pluginId/id` order until one returns exactly `true`. An exception is logged
+and counts as false. Policies cannot force minimization or grant access.
+Read local state synchronously and return an unsubscribe function from
+`subscribe`. Notify listeners when the answer changes, for example when an
+invitation receives a reply.
+
 ### Customize a thread-title gutter mark
 
 On hosts with `ctx.conversation.registerGutterMark`, a plugin can supply a kind
@@ -932,16 +994,22 @@ ctx.conversation.registerGutterMark?.({
 ```
 
 Among active matching contributions, the lowest contribution key
-(`pluginId/id`) wins, regardless of activation order. The viewer must choose
-**Gutter marks** in the channel menu; contributions do not make other messages eligible.
-Single marks, each hover row and the message's thread-title line (in the
-expanded tray and in the Rows presentation) show the kind badge. A plain click or Enter
-on any mark, single or not, expands it. `open` runs when the viewer clicks a
-hover row, clicks a title line in the expanded tray, or Command/Control-clicks
-a single mark. Return `true` after opening the destination. Other results, or
-a thrown error, open the host thread. Reply and the reply count always open
-the host thread. Without a matching contribution, the host uses its thread
-badge and thread destination.
+(`pluginId/id`) wins, regardless of activation order. Contributions do not
+make other messages eligible. Thread-title lines show the badge and use the
+kind title in their accessible label in both **Compact rows** and the expanded gutter tray.
+
+When **Minimized messages** is set to **Gutter marks** (the default) in the
+channel menu, single marks and each hover row also show the kind badge.
+A plain click or Enter expands any mark. `open` runs when the viewer clicks
+a hover row or a title line in the expanded tray, or Command/Control-clicks
+a single mark. In **Compact rows**, it runs only for plain Solo titles
+without replies. Return `true` after opening the destination. Other results, or
+a thrown error, open the host thread or expand a plain Solo title without
+replies inline. The same fallback applies without a matching contribution.
+Reply and the reply count still open the thread where available.
+
+On hosts with `minimizedMessages`, `badge` also receives the matching
+`message`. Handle an absent message for compatibility with older hosts.
 
 Ship your own artwork for `badge`, such as an inline `svg` drawn in
 `currentColor` at `1em`, as you do for other icons. The host doesn't supply
@@ -1689,6 +1757,38 @@ action flattens into its enclosing menu, and items with an invalid group path
 stay flat at the top level. Hosts with this feature set
 `sidebarRows.menuGroups === true`. Older hosts ignore `group` and show every
 action flat.
+
+## Hiding sidebar sections
+
+Check `sidebarRows.hideSections === true` before relying on `hideSection` in
+`sidebarRows.register({ version: 1, id, hideSection })`. Buzz calls
+`hideSection({ key, title, rows })` for each card of channel rows each time
+it draws the card. `key` is `starred` (Favorites), `channels` (Team), `dms`
+(Direct messages), `solo` (Solo chats outside a composing Solo region) or
+`group:<id>` for a workspace. `rows` are the `SidebarRow`s the card would
+list after its own filter, before any contribution's `render`, so a plugin
+that hides rows with `render` can hide a card once none of its rows remain.
+Rows carry the same live data a row's `render` gets, and Buzz asks again
+when a row's unread state, activity or preview changes.
+
+Return `true` to leave the whole card out, heading and its create actions
+included; the card keeps its saved place and comes back as soon as no
+contribution answers `true`. Buzz asks contributions in contribution-key
+order and stops at the first `true`, so a later one may not be asked. A
+thrown error or any answer other than `true` abstains. Buzz keeps a card shown, without asking, while someone is using
+it: while it holds the open conversation (which `selected` does not always
+mark, for example while a new message is being written), a draft, a rename,
+or a row being moved or acted on, while focus is in the card or one of its
+menus or dialogs, or while one of its dialogs is open. Cards hidden when a
+drag starts stay hidden, and no other card hides, until the drag ends. Cards
+that a Solo region composes are not asked. A hidden card is no drop target,
+and `rows` is empty for a new workspace and for a card whose own filter
+leaves nothing: hiding those too leaves people only **Move to** to fill them.
+
+Buzz does not watch other state the answer depends on. To have every card
+asked again, dispose the scope that registered the contribution and register
+it again from a new scope, under a new `id` if the old one may not be
+released yet. Older hosts omit the marker and show every card.
 
 ## Solo drafts
 
