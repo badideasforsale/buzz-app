@@ -1226,24 +1226,42 @@ async function leave(
   try {
     channels.ensureList();
     await vi.waitFor(() => expect(channels.list().channels).toHaveLength(1));
+    const observed: string[] = [];
+    const unsubscribe = channels.subscribeList(() => {
+      if (readback !== "idle")
+        observed.push(
+          channels.get?.(id)
+            ? (channels.membership?.(id)?.status ?? "unknown")
+            : "removed",
+        );
+    });
     const outcome = await owner.session.channelLifecycle?.run("leave", id).then(
       () => "left" as const,
       (error: unknown) => error,
     );
-    return { outcome, channels };
+    unsubscribe();
+    return { outcome, channels, observed };
   } finally {
     owner.dispose();
   }
 }
 
 it("completes an ordinary leave from the writer's current roster", async () => {
-  const { outcome, channels } = await leave(false, false);
+  const { outcome, channels, observed } = await leave(false, false);
+  expect(observed).not.toContain("settled");
+  expect(observed.at(-1)).toBe("removed");
   expect(outcome).toBe("left");
   expect(channels.list().channels).toEqual([]);
 }, 20_000);
 
 it("keeps a channel after a leave when a newer list restores the viewer while the empty read is in flight", async () => {
-  const { outcome, channels } = await leave(false, false, false, true);
+  const { outcome, channels, observed } = await leave(
+    false,
+    false,
+    false,
+    true,
+  );
+  expect(observed.at(-1)).toBe("settled");
   expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);
   expect(channels.get?.(id)).toBeDefined();
 }, 20_000);
@@ -1273,7 +1291,8 @@ it.each([
 );
 
 it("keeps a channel after a leave when the relay can't be read to confirm it", async () => {
-  const { outcome, channels } = await leave(false, false, true);
+  const { outcome, channels, observed } = await leave(false, false, true);
+  expect(observed.at(-1)).toBe("transition");
   expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);
   expect(channels.get?.(id)).toBeDefined();
 }, 20_000);

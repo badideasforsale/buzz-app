@@ -555,6 +555,10 @@ export class DiscoveryState {
       verifyAfter: this.rosters.get(id),
     });
   }
+  /** A writer is still deciding whether the viewer belongs to the channel. */
+  rechecking(id: string) {
+    return this.writerWait.has(id);
+  }
   /** One writer judgment is done with this channel (it judged it, or gave
    * up). When the last one is, reads of any consistency clear what a follow
    * owes again. */

@@ -3282,7 +3282,8 @@ export function createChannelStore(
         since,
         rosters.filter((event) => tag(event, "d") === id),
       );
-      if (discovery.membership(id).status !== previous)
+      // A writer recheck publishes its own result after judging the roster.
+      if (!owner.rechecking(id) && owner.membership(id).status !== previous)
         membershipChanged = true;
     }
     if (settings.consistency === "strong")
@@ -3369,11 +3370,35 @@ export function createChannelStore(
     // Each judgment holds the writer's requirement on a channel from here to
     // its `finally`, so a check that throws first can't release a count that
     // belongs to another holder.
-    for (const id of ids) owner.recheck(id, true);
+    let changed = false;
+    const pending = ids.map((id) => {
+      const before = owner.membership(id).status;
+      owner.recheck(id, true);
+      const status = owner.membership(id).status;
+      if (status !== before) changed = true;
+      return status;
+    });
+    let gone: string[] = [];
     try {
-      return await judgeUnlisted(ids, signal);
+      // Even a failed read leaves the previous roster in transition.
+      if (changed) notifyList();
+      gone = await judgeUnlisted(ids, signal);
+      return gone;
     } finally {
       for (const id of ids) owner.endRecheck(id);
+      // A confirmed leave notifies through removal. Publishing settlement
+      // first would briefly present the old roster as current.
+      const removed = new Set(gone);
+      if (
+        !disposed &&
+        ids.some(
+          (id, index) =>
+            !removed.has(id) &&
+            !owner.rechecking(id) &&
+            owner.membership(id).status !== pending[index],
+        )
+      )
+        notifyList();
     }
   }
   async function judgeUnlisted(ids: readonly string[], signal: AbortSignal) {
