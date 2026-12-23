@@ -2825,6 +2825,9 @@ export function createChannelStore(
       discovery.isPending(id),
     );
     let discoveryChanged = false;
+    // An event can be refused or a retained handoff can need a fresh read
+    // during listing. Both change membership without replacing a channel.
+    const previousStatus = new Map<string, string>();
     const receivedAt = now();
     const removals = new Map<string, RosterRemoval>();
     for (const event of events) {
@@ -2843,17 +2846,15 @@ export function createChannelStore(
         if (id && previous?.id !== event.id && newer(previous, event) === event)
           removal = { id, overflowed: discovery.overflowRevision };
       }
-      // A refused roster or a new obligation to follow a signer can change
-      // membership without replacing any channel in the list.
-      const membershipId: string | undefined =
+      if (
         !discoveryChanged &&
         discovery.membershipAuthority &&
         (event.kind === 39000 || event.kind === 39002)
-          ? tag(event, "d")
-          : undefined;
-      const before: string | undefined = membershipId
-        ? discovery.membership(membershipId).status
-        : undefined;
+      ) {
+        const id = tag(event, "d");
+        if (id && !previousStatus.has(id))
+          previousStatus.set(id, discovery.membership(id).status);
+      }
       discoveryChanged =
         discovery.accept(
           event,
@@ -2861,10 +2862,7 @@ export function createChannelStore(
           observedAt,
           receivedAt,
           scanObservations,
-        ) ||
-        discoveryChanged ||
-        (!!membershipId &&
-          discovery.membership(membershipId).status !== before);
+        ) || discoveryChanged;
       if (removal) {
         const taken = discovery.rosterVersion(removal.id)?.id === event.id;
         const unheld =
@@ -2901,6 +2899,12 @@ export function createChannelStore(
       discovery.retain(complete, started);
       coverage = undefined;
     }
+    if (!discoveryChanged)
+      for (const [id, status] of previousStatus)
+        if (discovery.membership(id).status !== status) {
+          discoveryChanged = true;
+          break;
+        }
     const confirmed = list.channels.filter(
       (channel) =>
         channel.cached &&

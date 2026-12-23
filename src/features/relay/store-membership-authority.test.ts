@@ -1,3 +1,4 @@
+import { RelayReadTooLarge } from "./errors";
 import { assert, expect, it, vi } from "vitest";
 import type { LiveCallbacks } from "./live";
 import type { ReadFilter, RelayEvent } from "./events";
@@ -1839,6 +1840,67 @@ it("follows an omitted channel's failed catch-up again on the next scan", async 
     channels.refreshList?.();
     await vi.waitFor(() => expect(channels.list().channels).toEqual([]));
   } finally {
+    owner.dispose();
+  }
+});
+
+it("publishes a retained handoff recheck before the next scan page", async () => {
+  const next = keypair();
+  const handoff = stepped(authority, 1_700_000_200, {
+    extra: [["membership_authority", next.pubkey]],
+  });
+  const events = [naming(next, 1_700_000_300), handoff];
+  const read = readerOf(() => events);
+  let paging = false;
+  let observed: string | undefined;
+  let atLastPage: string | undefined;
+  const first = signed(relay, {
+    kind: 39002,
+    content: "",
+    created_at: 1_700_000_400,
+    tags: [
+      ["d", "55555555-5555-4555-8555-555555555555"],
+      ["p", viewer.pubkey],
+    ],
+  });
+  const owner = createRelaySession({
+    viewer: viewer.pubkey,
+    relayAuthor: relay.pubkey,
+    membershipAuthority: true,
+    media: () => undefined,
+    query: async (filters) => {
+      const page = filters.find(
+        (f) => f["#p"] && f.kinds?.includes(39002) && !f["#d"],
+      );
+      if (!paging || !page) return read(filters);
+      if ((page.limit ?? 0) > 1) throw new RelayReadTooLarge();
+      if (!page.before_id) return [first];
+      if (page.before_id === first.id) return [handoff];
+      atLastPage = observed;
+      return [];
+    },
+  });
+  const channels = owner.session.channels;
+  try {
+    channels.ensureList();
+    await vi.waitFor(() =>
+      expect(channels.membership?.(channel)?.status).toBe("settled"),
+    );
+    for (let tick = 0; tick < 10; tick++) await flush();
+    vi.useFakeTimers({ toFake: ["performance"] });
+    vi.advanceTimersByTime(10 * 60 * 1000);
+    channels.subscribeList(
+      () => {
+        observed = channels.membership?.(channel)?.status;
+      },
+      { traffic: false },
+    );
+    paging = true;
+    channels.refreshList?.();
+    await vi.waitFor(() => expect(atLastPage).toBeDefined());
+    expect(atLastPage).toBe("transition");
+  } finally {
+    vi.useRealTimers();
     owner.dispose();
   }
 });
