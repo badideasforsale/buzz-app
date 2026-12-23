@@ -104,23 +104,33 @@ function normalizeClock(text: string) {
   const formatter = new Intl.DateTimeFormat([], {
     hour: "numeric",
     minute: "2-digit",
-    hour12: true,
+    hourCycle: "h12",
     timeZone: "UTC",
   });
-  // The period can precede the time and contain the separator itself
-  // (Sinhala “ප.ව. 4.20”). Match either period before touching punctuation.
+  // WebKit uses flexible day periods. Hindi रात can mean 1 AM or 8 PM.
+  // Match the period for the two possible readings of this wall time,
+  // before touching punctuation that may belong to the period itself.
   let marker = "";
   let parts = localParts;
-  for (const hour of [1, 13]) {
-    const clock = formatter.formatToParts(new Date(Date.UTC(2020, 0, 1, hour)));
-    const period = clockSpaces(
-      clock.find((part) => part.type === "dayPeriod")?.value ?? "",
-    );
-    if (period && (result.endsWith(period) || result.startsWith(period))) {
-      result = result.replace(period, "").trim();
-      marker = hour === 1 ? " AM" : " PM";
+  const [hour, minute = 0] = (result.match(/\d+/g) ?? []).map(Number);
+  if (hour && hour <= 12 && minute < 60) {
+    const original = result;
+    for (const offset of [0, 12]) {
+      const clock = formatter.formatToParts(
+        Date.UTC(2020, 0, 1, (hour % 12) + offset, minute),
+      );
+      const period = clockSpaces(
+        clock.find((part) => part.type === "dayPeriod")?.value ?? "",
+      );
+      if (
+        !period ||
+        !(original.endsWith(period) || original.startsWith(period))
+      )
+        continue;
+      if (marker) return ""; // Ambiguous: never guess a half-day.
+      result = original.replace(period, "").trim();
+      marker = offset === 0 ? " AM" : " PM";
       parts = clock;
-      break;
     }
   }
   // Match units only at the edges of the time. Even the separator can

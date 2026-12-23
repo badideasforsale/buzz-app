@@ -123,9 +123,17 @@ test("the time of a message being edited changes from its banner, from the keybo
   ).toBe(next);
 });
 
-for (const locale of ["es-ES", "si-LK", "en-US-u-hc-h24", "en-US-u-hc-h11"])
-  test.describe(`localized time entry (${locale})`, () => {
-    test.use({ locale });
+for (const [locale, hour] of [
+  ["es-ES", 16],
+  ["si-LK", 16],
+  ["hi-IN", 20],
+  ["zh-TW", 12],
+  ["en-US-u-hc-h24", 0],
+  ["en-US-u-hc-h11", 0],
+  ["en-US-u-hc-h11", 12],
+])
+  test.describe(`localized time entry (${locale}, ${hour}:20)`, () => {
+    test.use({ locale, scheduledSends: true });
 
     test("editing minutes preserves the displayed hour", async ({
       page,
@@ -148,8 +156,8 @@ for (const locale of ["es-ES", "si-LK", "en-US-u-hc-h24", "en-US-u-hc-h11"])
       await page.getByRole("menuitem", { name: /Pick date/ }).click();
       const picker = page.getByRole("dialog", { name: "Schedule send" });
       const input = picker.getByRole("textbox", { name: /time/i });
-      if (system) {
-        // Tomorrow allows midnight regardless of when the test runs.
+      if (hour !== 16) {
+        // Tomorrow keeps both possible 12-hour readings in range.
         await picker
           .getByRole("gridcell", { selected: true })
           .getByRole("button")
@@ -157,10 +165,21 @@ for (const locale of ["es-ES", "si-LK", "en-US-u-hc-h24", "en-US-u-hc-h11"])
         await page.keyboard.press("ArrowRight");
         await page.keyboard.press("Enter");
       }
-      await input.fill(system ? "0020" : "1620");
+      await input.fill(`${String(hour).padStart(2, "0")}20`);
       await input.press("Tab");
       const displayed = await input.inputValue();
-      expect(displayed).toMatch(system ? /^(?:00?:20|12:20\s*AM)$/ : /4[.:]20/);
+      if (system) {
+        // WebKit may ignore the locale extension. Assert the clock the
+        // browser actually uses, normalized to editable hours.
+        const twelve = await page.evaluate(
+          () =>
+            Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions()
+              .hour12,
+        );
+        expect(displayed.replace(/\s/g, " ")).toBe(
+          twelve ? (hour === 0 ? "12:20 AM" : "12:20 PM") : "00:20",
+        );
+      } else if (hour === 16) expect(displayed).toMatch(/4[.:]20/);
       // Edit only the minutes first. Some day periods contain the separator.
       const edited = displayed.replace("20", "21");
       await input.fill(edited);
@@ -171,6 +190,19 @@ for (const locale of ["es-ES", "si-LK", "en-US-u-hc-h24", "en-US-u-hc-h11"])
       });
       await expect(schedule).toBeEnabled();
       await expect(input).toHaveValue(edited);
+      if (hour !== 16) {
+        await schedule.click();
+        await expect(page.locator("[data-scheduled-bar]")).toBeVisible();
+        const [published] = app.report.scheduledPublications;
+        const at = Number(
+          published.tags.find(([key]) => key === "not_before")?.[1],
+        );
+        const local = new Date((at + offset * 3600) * 1000);
+        expect([local.getUTCHours(), local.getUTCMinutes()]).toEqual([
+          hour,
+          21,
+        ]);
+      }
       if (locale !== "es-ES") return;
       // Intl can use different spaces for display and for day-period parts.
       for (const [minute, space] of [
