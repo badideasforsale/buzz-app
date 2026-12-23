@@ -112,7 +112,11 @@ function normalizeClock(text: string) {
   // before touching punctuation that may belong to the period itself.
   let marker = "";
   let parts = localParts;
-  const [hour, minute = 0] = (result.match(/\d+/g) ?? []).map(Number);
+  const [digits = "", minutes] = result.match(/\d+/g) ?? [];
+  // Compact input like “425 p. m.” uses its last two digits for minutes.
+  const compact = !minutes && (digits.length === 3 || digits.length === 4);
+  const hour = Number(compact ? digits.slice(0, -2) : digits);
+  const minute = Number(compact ? digits.slice(-2) : (minutes ?? 0));
   if (hour && hour <= 12 && minute < 60) {
     const original = result;
     for (const offset of [0, 12]) {

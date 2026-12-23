@@ -204,6 +204,11 @@ for (const [locale, hour] of [
         ]);
       }
       if (locale !== "es-ES") return;
+      // Compact keyboard input can use the same localized period.
+      await input.fill(displayed.replace("4:20", "425"));
+      await input.press("Tab");
+      await expect(schedule).toBeEnabled();
+      await expect(input).toHaveValue(displayed.replace("20", "25"));
       // Intl can use different spaces for display and for day-period parts.
       for (const [minute, space] of [
         ["22", " "],
