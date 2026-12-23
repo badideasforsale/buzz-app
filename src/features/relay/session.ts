@@ -1914,8 +1914,8 @@ export function createRelaySession(
     rosterAuthors,
     held: nipMa ? heldRoster : undefined,
     confirmLeft: nipMa
-      ? async (id, signal) =>
-          (await channels.unlisted([id], signal)).includes(id)
+      ? async (id, signal, remove) =>
+          (await channels.unlisted([id], signal, remove)).includes(id)
       : undefined,
     canAccess: (id) => !closed && channels.canParticipate(id),
     acceptDiscovery: (events) => channels.acceptDiscovery(events),

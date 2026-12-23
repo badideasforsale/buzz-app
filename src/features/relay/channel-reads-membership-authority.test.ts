@@ -11,7 +11,7 @@ import { matchesEvent } from "./projection";
 import { ReadError } from "./errors";
 import { MEMBERSHIP_UNCONFIRMED } from "./held-answer";
 import { createRelaySession } from "./session";
-import { flush, keypair, metadata, signed } from "./testing";
+import { flush, keypair, metadata, roster, signed } from "./testing";
 
 const viewer = keypair(),
   relay = keypair(),
@@ -1156,6 +1156,8 @@ async function leave(
     members(unlisted?.named ? authority : relay, 1_700_000_100, true),
   ];
   let readback = "idle" as "idle" | "armed" | "done";
+  const other = "55555555-5555-4555-8555-555555555555";
+  let joined: Promise<void> | undefined;
   const publish = vi.fn(async () => {
     // The relay applies the leave; an owner may then upgrade the channel, and
     // the new authority's list names the viewer.
@@ -1181,6 +1183,29 @@ async function leave(
       publish,
     },
     query: async (filters) => {
+      if (
+        !upgrade &&
+        !fail &&
+        !unlisted &&
+        !regrant &&
+        readback === "armed" &&
+        !joined
+      ) {
+        // Another caller joins the writer read and publishes an unrelated
+        // channel as soon as it resolves, before leave applies its decision.
+        joined = Promise.resolve()
+          .then(() =>
+            owner.session.channels.settleMembership?.([id], {
+              consistency: "strong",
+            }),
+          )
+          .then(() => {
+            owner.session.channels.acceptDiscovery?.([
+              metadata(relay, other, "Other"),
+              roster(relay, other, [viewer.pubkey]),
+            ]);
+          });
+      }
       if (fail && readback === "armed")
         throw new ReadError("unavailable", "relay unavailable");
       const leaving = filters.some(
@@ -1239,6 +1264,7 @@ async function leave(
       () => "left" as const,
       (error: unknown) => error,
     );
+    await joined;
     unsubscribe();
     return { outcome, channels, observed };
   } finally {
@@ -1251,7 +1277,7 @@ it("completes an ordinary leave from the writer's current roster", async () => {
   expect(observed).not.toContain("settled");
   expect(observed.at(-1)).toBe("removed");
   expect(outcome).toBe("left");
-  expect(channels.list().channels).toEqual([]);
+  expect(channels.list().channels.map((item) => item.name)).toEqual(["Other"]);
 }, 20_000);
 
 it("keeps a channel after a leave when a newer list restores the viewer while the empty read is in flight", async () => {

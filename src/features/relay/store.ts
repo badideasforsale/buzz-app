@@ -3363,7 +3363,11 @@ export function createChannelStore(
    * current signer (`settle`); one that stays in transition has no answer, and
    * is never unlisted: a read would ask a key that may no longer sign its
    * roster. */
-  async function unlisted(ids: readonly string[], signal: AbortSignal) {
+  async function unlisted(
+    ids: readonly string[],
+    signal: AbortSignal,
+    remove?: (id: string) => void,
+  ) {
     if (disposed || options.cachedOnly || !discovery)
       throw new Error("Relay is unavailable");
     const owner = discovery;
@@ -3378,22 +3382,21 @@ export function createChannelStore(
       if (status !== before) changed = true;
       return status;
     });
-    let gone: string[] = [];
     try {
       // Even a failed read leaves the previous roster in transition.
       if (changed) notifyList();
-      gone = await judgeUnlisted(ids, signal);
+      const gone = await judgeUnlisted(ids, signal);
+      // Keep the public answer in transition through removal. A failed-send
+      // sweep only needs the verdict and leaves the channels alone.
+      if (remove) for (const id of gone) remove(id);
       return gone;
     } finally {
       for (const id of ids) owner.endRecheck(id);
-      // A confirmed leave notifies through removal. Publishing settlement
-      // first would briefly present the old roster as current.
-      const removed = new Set(gone);
       if (
         !disposed &&
         ids.some(
           (id, index) =>
-            !removed.has(id) &&
+            !owner.revoked(id) &&
             !owner.rechecking(id) &&
             owner.membership(id).status !== pending[index],
         )
@@ -5457,7 +5460,14 @@ export function createChannelStore(
       ? { cachedOnly: true as const }
       : { refer: referChannel }),
     refreshRoster,
-    membership: (channelId: string) => discovery?.membership(channelId),
+    membership: (channelId: string) => {
+      const answer = discovery?.membership(channelId);
+      // A concurrent list notification can expose the writer's intermediate
+      // answer before it has decided whether to remove this channel.
+      return answer?.status === "settled" && discovery?.rechecking(channelId)
+        ? { ...answer, status: "transition" as const }
+        : answer;
+    },
     appliedRoster: (channelId: string) => discovery?.rosterVersion(channelId),
     currentRoster: (channelId: string) => discovery?.currentRoster(channelId),
     acceptDiscovery: (events: readonly RelayEvent[]) => {
@@ -5473,7 +5483,18 @@ export function createChannelStore(
         ...(options?.consistency ? { consistency: options.consistency } : {}),
       }),
     subscribeList: (listener: Listener, options?: { traffic?: boolean }) =>
-      subscribe(listListeners, listener, options?.traffic === false),
+      subscribe(
+        listListeners,
+        () => {
+          try {
+            listener();
+          } catch (error) {
+            // A view must not interrupt a writer check or mask its result.
+            (globalThis.reportError ?? console.error)(error);
+          }
+        },
+        options?.traffic === false,
+      ),
     window: (channelId: string) =>
       windows.get(channelId)?.snapshot ?? idleWindow(channelId),
     subscribeWindow(channelId: string, listener: Listener) {

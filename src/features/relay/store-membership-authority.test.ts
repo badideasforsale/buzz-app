@@ -2175,6 +2175,56 @@ const outboxOf = (initial: OutgoingEvent) => {
   };
 };
 
+it("reports settled membership after an empty writer read dismisses a failed send", async () => {
+  const outbox = outboxOf(strandedSend());
+  let served = [
+    metadata(relay, channel, "private", 1_700_000_050, [
+      ["private"],
+      ["t", "stream"],
+    ]),
+    stepped(relay, 1_700_000_100),
+  ];
+  const owner = createRelaySession(
+    {
+      viewer: viewer.pubkey,
+      relayAuthor: relay.pubkey,
+      membershipAuthority: true,
+      media: () => undefined,
+      query: readerOf(() => served),
+      writer: {
+        kinds: [9, 9007],
+        sign: async (template) => signed(viewer, template),
+        publish: async () => {},
+      },
+    },
+    { outboxStorage: outbox.storage },
+  );
+  const channels = owner.session.channels;
+  const reported = vi.fn();
+  vi.stubGlobal("reportError", reported);
+  try {
+    channels.ensureList();
+    await vi.waitFor(() => expect(channels.list().channels).toHaveLength(1));
+    const error = new Error("listener failed");
+    channels.subscribeList(() => {
+      if (channels.membership?.(channel)?.status === "transition") throw error;
+    });
+    let observed: string | undefined;
+    channels.subscribeList(() => {
+      observed = channels.membership?.(channel)?.status;
+    });
+    served = [];
+    channels.refreshList?.();
+    await vi.waitFor(() => expect(outbox.records()).toHaveLength(0));
+    expect(channels.membership?.(channel)?.status).toBe("settled");
+    expect(observed).toBe("settled");
+    expect(reported).toHaveBeenCalledWith(error);
+  } finally {
+    vi.unstubAllGlobals();
+    owner.dispose();
+  }
+});
+
 it("keeps a failed send the confirming read listed, though the signer hands off before any second read", async () => {
   const next = keypair();
   const outbox = outboxOf(strandedSend());
