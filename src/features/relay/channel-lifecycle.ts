@@ -162,6 +162,7 @@ export function createChannelLifecycle({
         id: string,
         signal: AbortSignal,
         remove: (id: string) => void,
+        retry: <T>(read: () => Promise<T>) => Promise<T>,
       ) => Promise<boolean>)
     | undefined;
   canAccess(id: string): boolean;
@@ -815,7 +816,9 @@ export function createChannelLifecycle({
               // The viewer is gone only when discovery, settled on the
               // channel's current signer, holds a roster that omits them.
               if (
-                await reread(signal, () => confirmLeft(id, signal, removed))
+                await confirmLeft(id, signal, removed, (read) =>
+                  reread(signal, read),
+                )
               ) {
                 for (const listener of removalListeners) listener(id);
                 return;

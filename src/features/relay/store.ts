@@ -87,6 +87,19 @@ import { freezeArray, publishStable } from "../../shared/freeze-array.ts";
 import { channelPositions, sharePositions } from "./list-index";
 
 type Listener = () => void;
+
+// A view must not interrupt a writer check or mask its result.
+export function isolateListener(listener: Listener): Listener {
+  return () => {
+    try {
+      listener();
+    } catch (error) {
+      if (typeof globalThis.reportError === "function")
+        globalThis.reportError(error);
+      else console.error(error);
+    }
+  };
+}
 // Windows replace their event arrays and never edit one in place, so an index
 // per array stays right for as long as that array is held.
 const eventIndexes = new WeakMap<
@@ -635,6 +648,7 @@ export function createChannelStore(
       : UNAVAILABLE;
   let allowed: Set<string> | undefined;
   let coverage: "partial" | undefined;
+  const pendingLeaves = new Set<string>();
   const discovery = transport
     ? new DiscoveryState(
         transport.viewer,
@@ -3282,8 +3296,8 @@ export function createChannelStore(
         since,
         rosters.filter((event) => tag(event, "d") === id),
       );
-      // A writer recheck publishes its own result after judging the roster.
-      if (!owner.rechecking(id) && owner.membership(id).status !== previous)
+      // A leave publishes its result after applying the decision.
+      if (!pendingLeaves.has(id) && owner.membership(id).status !== previous)
         membershipChanged = true;
     }
     if (settings.consistency === "strong")
@@ -3363,45 +3377,46 @@ export function createChannelStore(
    * current signer (`settle`); one that stays in transition has no answer, and
    * is never unlisted: a read would ask a key that may no longer sign its
    * roster. */
-  async function unlisted(
-    ids: readonly string[],
+  async function unlisted(ids: readonly string[], signal: AbortSignal) {
+    const decide = await readUnlisted(ids, signal);
+    return decide();
+  }
+
+  // Only a leave can remove a channel. Keep its answer in transition until
+  // removal commits, without blocking restored channels in a cleanup batch.
+  async function confirmLeft(
+    id: string,
     signal: AbortSignal,
-    remove?: (id: string) => void,
+    remove: (id: string) => void,
+    retry: <T>(read: () => Promise<T>) => Promise<T>,
   ) {
+    pendingLeaves.add(id);
+    try {
+      const decide = await retry(() => readUnlisted([id], signal));
+      if (!decide().includes(id)) return false;
+      remove(id);
+      return true;
+    } finally {
+      pendingLeaves.delete(id);
+      if (!disposed && discovery?.membership(id).status === "settled")
+        notifyList();
+    }
+  }
+
+  async function readUnlisted(ids: readonly string[], signal: AbortSignal) {
     if (disposed || options.cachedOnly || !discovery)
       throw new Error("Relay is unavailable");
-    const owner = discovery;
-    // Each judgment holds the writer's requirement on a channel from here to
-    // its `finally`, so a check that throws first can't release a count that
-    // belongs to another holder.
     let changed = false;
-    const pending = ids.map((id) => {
-      const before = owner.membership(id).status;
-      owner.recheck(id, true);
-      const status = owner.membership(id).status;
-      if (status !== before) changed = true;
-      return status;
-    });
+    for (const id of ids) {
+      const before = discovery.membership(id).status;
+      discovery.recheck(id, true);
+      if (discovery.membership(id).status !== before) changed = true;
+    }
     try {
-      // Even a failed read leaves the previous roster in transition.
       if (changed) notifyList();
-      const gone = await judgeUnlisted(ids, signal);
-      // Keep the public answer in transition through removal. A failed-send
-      // sweep only needs the verdict and leaves the channels alone.
-      if (remove) for (const id of gone) remove(id);
-      return gone;
+      return await judgeUnlisted(ids, signal);
     } finally {
-      for (const id of ids) owner.endRecheck(id);
-      if (
-        !disposed &&
-        ids.some(
-          (id, index) =>
-            !owner.revoked(id) &&
-            !owner.rechecking(id) &&
-            owner.membership(id).status !== pending[index],
-        )
-      )
-        notifyList();
+      for (const id of ids) discovery.endRecheck(id);
     }
   }
   async function judgeUnlisted(ids: readonly string[], signal: AbortSignal) {
@@ -3445,6 +3460,7 @@ export function createChannelStore(
       );
     };
     const settled = ids.filter(answerable);
+    const judgedVersions = new Map(settled.map((id) => [id, versions(id)]));
     const signers = new Map(
       settled.map((id) => [id, discovery?.membership(id).signer]),
     );
@@ -3493,15 +3509,21 @@ export function createChannelStore(
         signal,
       ))
         listed.add(tag(event, "d") ?? "");
-    // What a read omitted says nothing once its signer moved meanwhile.
-    return settled.filter(
-      (id) =>
-        !undecided.includes(id) &&
-        !listed.has(id) &&
-        (!lostEmpty.has(id) || gone(id)) &&
-        answerable(id) &&
-        discovery?.membership(id).signer === signers.get(id),
-    );
+    // Revalidate synchronously with removal. A grant can arrive even while
+    // the caller resumes from awaiting the writer's answer.
+    return () => {
+      signal.throwIfAborted();
+      if (disposed) throw new Error("Relay is unavailable");
+      return settled.filter(
+        (id) =>
+          versions(id) === judgedVersions.get(id) &&
+          !undecided.includes(id) &&
+          !listed.has(id) &&
+          (!lostEmpty.has(id) || gone(id)) &&
+          answerable(id) &&
+          discovery?.membership(id).signer === signers.get(id),
+      );
+    };
   }
   /** Apply roster authority as soon as it succeeds; names are a separate,
    * optional read and cannot delay revocation or overwrite newer live grants. */
@@ -5464,7 +5486,7 @@ export function createChannelStore(
       const answer = discovery?.membership(channelId);
       // A concurrent list notification can expose the writer's intermediate
       // answer before it has decided whether to remove this channel.
-      return answer?.status === "settled" && discovery?.rechecking(channelId)
+      return answer?.status === "settled" && pendingLeaves.has(channelId)
         ? { ...answer, status: "transition" as const }
         : answer;
     },
@@ -5485,14 +5507,7 @@ export function createChannelStore(
     subscribeList: (listener: Listener, options?: { traffic?: boolean }) =>
       subscribe(
         listListeners,
-        () => {
-          try {
-            listener();
-          } catch (error) {
-            // A view must not interrupt a writer check or mask its result.
-            (globalThis.reportError ?? console.error)(error);
-          }
-        },
+        isolateListener(listener),
         options?.traffic === false,
       ),
     window: (channelId: string) =>
@@ -6224,6 +6239,7 @@ export function createChannelStore(
     /** A reader has this conversation's timeline mounted. */
     watched: (id: string) => !!windowListeners.get(id)?.size,
     unlisted,
+    confirmLeft,
     purgeAccess,
     denyChannel,
     suspendPreviews(ids: readonly string[]) {

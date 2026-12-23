@@ -1111,7 +1111,7 @@ async function leave(
   upgrade: boolean,
   teach: boolean,
   fail = false,
-  regrant = false,
+  scenario?: "grantDuringRead" | "grantAfterRead" | "throwingSubscriber",
   unlisted?: Readonly<{ access: "private" | "public"; named?: string }>,
 ) {
   const next = keypair();
@@ -1187,12 +1187,12 @@ async function leave(
         !upgrade &&
         !fail &&
         !unlisted &&
-        !regrant &&
+        scenario !== "grantDuringRead" &&
         readback === "armed" &&
         !joined
       ) {
-        // Another caller joins the writer read and publishes an unrelated
-        // channel as soon as it resolves, before leave applies its decision.
+        // Another caller joins the writer read and publishes a discovery update
+        // as soon as it resolves, before leave applies its decision.
         joined = Promise.resolve()
           .then(() =>
             owner.session.channels.settleMembership?.([id], {
@@ -1200,6 +1200,12 @@ async function leave(
             }),
           )
           .then(() => {
+            if (scenario === "grantAfterRead") {
+              const grant = members(relay, 1_700_000_400, true);
+              served = [grant];
+              owner.session.channels.acceptDiscovery?.([grant]);
+              return;
+            }
             owner.session.channels.acceptDiscovery?.([
               metadata(relay, other, "Other"),
               roster(relay, other, [viewer.pubkey]),
@@ -1219,10 +1225,10 @@ async function leave(
           .filter((event) => matchesEvent(event, filter))
           .slice(0, filter.limit),
       );
-      // `regrant`: the writer's read is answered empty, and while that answer
+      // `grantDuringRead`: the writer's read is answered empty, and while that answer
       // is in flight a newer list from the same signer restores the viewer.
       if (
-        regrant &&
+        scenario === "grantDuringRead" &&
         readback === "armed" &&
         filters.some(
           (filter) =>
@@ -1248,14 +1254,21 @@ async function leave(
     },
   });
   const channels = owner.session.channels;
+  let stop: (() => void) | undefined;
   try {
     channels.ensureList();
     await vi.waitFor(() => expect(channels.list().channels).toHaveLength(1));
+    if (scenario === "throwingSubscriber")
+      stop = owner.session.memberAdministration?.subscribe(() => {
+        throw new Error("subscriber");
+      });
     const observed: string[] = [];
+    let lastStatus: string | undefined;
     const unsubscribe = channels.subscribeList(() => {
+      lastStatus = channels.membership?.(id)?.status;
       if (readback !== "idle")
         observed.push(
-          channels.get?.(id)
+          channels.list().channels.some((item) => item.id === id)
             ? (channels.membership?.(id)?.status ?? "unknown")
             : "removed",
         );
@@ -1266,18 +1279,49 @@ async function leave(
     );
     await joined;
     unsubscribe();
-    return { outcome, channels, observed };
+    return { outcome, channels, observed, lastStatus };
   } finally {
+    stop?.();
     owner.dispose();
   }
 }
 
 it("completes an ordinary leave from the writer's current roster", async () => {
-  const { outcome, channels, observed } = await leave(false, false);
+  const { outcome, channels, observed, lastStatus } = await leave(false, false);
+  expect(lastStatus).toBe(channels.membership?.(id)?.status);
   expect(observed).not.toContain("settled");
   expect(observed.at(-1)).toBe("removed");
   expect(outcome).toBe("left");
   expect(channels.list().channels.map((item) => item.name)).toEqual(["Other"]);
+}, 20_000);
+
+it("keeps a grant delivered as the shared writer read settles", async () => {
+  const { outcome, channels } = await leave(
+    false,
+    false,
+    false,
+    "grantAfterRead",
+  );
+  expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);
+  expect(channels.list().channels.some((item) => item.id === id)).toBe(true);
+}, 20_000);
+
+it("removes the channel even if an administration subscriber throws", async () => {
+  const report = vi.fn();
+  vi.stubGlobal("reportError", report);
+  try {
+    const { channels, outcome } = await leave(
+      false,
+      false,
+      false,
+      "throwingSubscriber",
+    );
+    expect(channels.list().channels.some((item) => item.id === id)).toBe(false);
+    expect(outcome).toBe("left");
+    expect(report).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }, 20_000);
 
 it("keeps a channel after a leave when a newer list restores the viewer while the empty read is in flight", async () => {
@@ -1285,7 +1329,7 @@ it("keeps a channel after a leave when a newer list restores the viewer while th
     false,
     false,
     false,
-    true,
+    "grantDuringRead",
   );
   expect(observed.at(-1)).toBe("settled");
   expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);
@@ -1307,7 +1351,7 @@ it.each([
       false,
       false,
       false,
-      false,
+      undefined,
       unlisted,
     );
     expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);

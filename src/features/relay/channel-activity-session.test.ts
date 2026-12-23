@@ -103,6 +103,34 @@ function setup() {
     initial,
   };
 }
+it("keeps delivering Activity updates when a list subscriber throws", async () => {
+  vi.stubEnv("DEV", false);
+  const h = setup();
+  const report = vi.fn();
+  vi.stubGlobal("reportError", report);
+  try {
+    await h.initial();
+    const error = new DOMException("subscriber failed", "AbortError");
+    h.channels.subscribeList(() => {
+      throw error;
+    });
+    let status: string | undefined;
+    h.channels.subscribeList(() => {
+      status = h.channels.list().activityStatus;
+    });
+    const release = h.channels.demandActivity?.();
+    take(h.pending).resolve([]);
+    await flush();
+    expect(status).toBe("ready");
+    expect(report).toHaveBeenCalledWith(error);
+    release?.();
+  } finally {
+    h.owner.dispose();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
+
 it("reads activity while a caller demands it, without an activity sort", async () => {
   vi.stubEnv("DEV", false);
   const h = setup();

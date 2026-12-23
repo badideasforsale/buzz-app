@@ -66,6 +66,7 @@ function harness(
   type = "stream",
   owners = 1,
   rosterAuthors?: (channel: string, signal?: AbortSignal) => Promise<string[]>,
+  confirmLeft?: Parameters<typeof createChannelLifecycle>[0]["confirmLeft"],
 ) {
   let timestamp = 100;
   const record = (kind: number, tags: string[][], content = "") =>
@@ -159,6 +160,7 @@ function harness(
     relayAuthor,
     canAccess: () => active,
     removed,
+    confirmLeft,
     acceptDiscovery,
     ...(rosterAuthors ? { rosterAuthors } : {}),
   });
@@ -1064,6 +1066,31 @@ it("does not infer deletion from a failed confirmation read; retry can recover",
   h.owner.dispose();
 });
 describe("Leave confirmation across access revocation", () => {
+  it("does not retry removal when it throws an AbortError", async () => {
+    const h = harness(
+      "member",
+      "stream",
+      1,
+      undefined,
+      async (channel, _signal, remove) => {
+        remove(channel);
+        return true;
+      },
+    );
+    h.removed.mockImplementationOnce(() => {
+      throw cancelled();
+    });
+    try {
+      await expect(h.owner.capability.run("leave", id)).rejects.toBeInstanceOf(
+        ChannelLifecycleUnconfirmed,
+      );
+      expect(h.removed).toHaveBeenCalledExactlyOnceWith(id);
+      expect(h.publish).toHaveBeenCalledOnce();
+    } finally {
+      h.owner.dispose();
+    }
+  });
+
   it.each(["scoped", "global"])(
     "%s revocation preserves dispatched Leave and rereads retired confirmations",
     async (scope) => {

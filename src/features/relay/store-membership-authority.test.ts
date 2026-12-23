@@ -2175,6 +2175,48 @@ const outboxOf = (initial: OutgoingEvent) => {
   };
 };
 
+it("settles a restored channel while the sweep still checks another failed send", async () => {
+  const other = "55555555-5555-4555-8555-555555555555";
+  const sends = [
+    strandedSend(),
+    {
+      ...strandedSend(),
+      event: message(viewer, other, "Another", 1_700_000_000),
+    },
+  ];
+  let duringCheck: string | undefined;
+  const owner = createRelaySession(
+    {
+      viewer: viewer.pubkey,
+      relayAuthor: relay.pubkey,
+      membershipAuthority: true,
+      media: () => undefined,
+      query: async (filters) => {
+        if (!filters.some((f) => f.consistency === "strong")) return [];
+        if (filters.some((f) => f["#p"] && f["#d"]?.includes(other))) {
+          duringCheck = owner.session.channels.membership?.(channel)?.status;
+        }
+        return readerOf(() => [decided, list])(filters);
+      },
+      writer: {
+        kinds: [9, 9007],
+        sign: async (template) => signed(viewer, template),
+        publish: async () => {},
+      },
+    },
+    { outboxStorage: { load: () => sends, save: () => {} } },
+  );
+  try {
+    owner.session.channels.ensureList();
+    await vi.waitFor(() =>
+      expect(owner.session.outbox?.snapshot()).toHaveLength(1),
+    );
+    expect(duringCheck).toBe("settled");
+  } finally {
+    owner.dispose();
+  }
+});
+
 it("reports settled membership after an empty writer read dismisses a failed send", async () => {
   const outbox = outboxOf(strandedSend());
   let served = [
