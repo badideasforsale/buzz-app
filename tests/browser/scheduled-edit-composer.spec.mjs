@@ -127,6 +127,8 @@ for (const [locale, hour] of [
   ["es-ES", 16],
   ["si-LK", 16],
   ["hi-IN", 20],
+  ["fr-CM", 19],
+  ["gd", 20],
   ["zh-TW", 12],
   ["en-US-u-hc-h24", 0],
   ["en-US-u-hc-h11", 0],
@@ -167,6 +169,12 @@ for (const [locale, hour] of [
       }
       await input.fill(`${String(hour).padStart(2, "0")}20`);
       await input.press("Tab");
+      if (locale === "gd") {
+        // A localized single-letter period must not consume the m in pm.
+        await input.fill("820pm");
+        await input.press("Tab");
+        await expect(input).toHaveAttribute("aria-invalid", "false");
+      }
       const displayed = await input.inputValue();
       if (system) {
         // WebKit may ignore the locale extension. Assert the clock the
@@ -177,7 +185,13 @@ for (const [locale, hour] of [
               .hour12,
         );
         expect(displayed.replace(/\s/g, " ")).toBe(
-          twelve ? (hour === 0 ? "12:20 AM" : "12:20 PM") : "00:20",
+          twelve
+            ? hour === 0
+              ? "12:20 AM"
+              : "12:20 PM"
+            : hour === 0
+              ? "00:20"
+              : "12:20",
         );
       } else if (hour === 16) expect(displayed).toMatch(/4[.:]20/);
       // Edit only the minutes first. Some day periods contain the separator.

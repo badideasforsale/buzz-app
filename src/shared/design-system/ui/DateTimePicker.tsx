@@ -116,7 +116,11 @@ function normalizeClock(text: string) {
   // Compact input like “425 p. m.” uses its last two digits for minutes.
   const compact = !minutes && (digits.length === 3 || digits.length === 4);
   const hour = Number(compact ? digits.slice(0, -2) : digits);
-  const minute = Number(compact ? digits.slice(-2) : (minutes ?? 0));
+  // A period can start with a digit (blo). Only the first two digits
+  // after the separator are minutes. The final pattern checks the rest.
+  const minute = Number(
+    compact ? digits.slice(-2) : (minutes?.slice(0, 2) ?? 0),
+  );
   if (hour && hour <= 12 && minute < 60) {
     const original = result;
     for (const offset of [0, 12]) {
@@ -160,10 +164,11 @@ function normalizeClock(text: string) {
 // Bare digits are a complete 24-hour clock reading only at four digits.
 // A suffix explicitly selects the 12-hour clock, regardless of display settings.
 function parseMinute(text: string) {
-  const match =
-    /^(?:(\d{2})(\d{2})|(\d{1,2}):(\d{2})|(\d{1,2})(?::?(\d{2}))?\s*([ap])\.?m\.?)$/i.exec(
-      normalizeClock(text),
-    );
+  const pattern =
+    /^(?:(\d{2})(\d{2})|(\d{1,2}):(\d{2})|(\d{1,2})(?::?(\d{2}))?\s*([ap])\.?m\.?)$/i;
+  // Recognize portable forms before a localized period like Gaelic "m"
+  // can consume the last letter of "pm".
+  const match = pattern.exec(text.trim()) ?? pattern.exec(normalizeClock(text));
   if (!match) return;
   const hour = Number(match[1] ?? match[3] ?? match[5]);
   const minute = Number(match[2] ?? match[4] ?? match[6] ?? 0);

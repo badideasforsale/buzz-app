@@ -262,12 +262,22 @@ function ScheduleTimeForm({
   }>();
   // A roster change may remove comparisons, never an editing zone. Only
   // a direct recipient can supply a default for the whole conversation.
-  const { timeZone: deviceZone, hour12 } = Intl.DateTimeFormat([], {
+  const preference = clockHourCycle();
+  const clock = Intl.DateTimeFormat([], {
     hour: "numeric",
-  }).resolvedOptions();
+    minute: "2-digit",
+    ...(preference ? { hourCycle: preference } : {}),
+  });
+  const { timeZone: deviceZone, hour12 } = clock.resolvedOptions();
   // Keep the system's 12/24-hour choice, but display hours the field
   // accepts even where midnight would be 0 AM (h11) or 24 (h24).
-  const hourCycle = clockHourCycle() ?? (hour12 ? "h12" : "h23");
+  // Some 12-hour formats (fr-CM in Chromium) omit the period entirely.
+  // An edit to an evening time would then silently select the morning.
+  const hourCycle =
+    hour12 &&
+    clock.formatToParts(time.value).some((part) => part.type === "dayPeriod")
+      ? "h12"
+      : "h23";
   // Defer an automatic zone change while a calendar day has focus. The
   // calendar otherwise reinterprets that focused date as an instant.
   const [calendarZone, setCalendarZone] = useState<string>();
