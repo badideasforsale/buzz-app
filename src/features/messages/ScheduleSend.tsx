@@ -15,7 +15,11 @@ import type {
   ScheduledSends,
 } from "../relay/scheduled-sends";
 import { writeClipboardText } from "../../shared/clipboard";
-import { clockHourCycle, useClockFormat } from "../../shared/clock-preference";
+import {
+  clockHourCycle,
+  type HourCycle,
+  useClockFormat,
+} from "../../shared/clock-preference";
 import type { TimeDraft } from "../../shared/design-system/ui/DateTimePicker";
 import { formatTime } from "../../shared/datetime";
 import {
@@ -139,12 +143,14 @@ function subscribeHeight(change: () => void) {
 const compactPicker = () => shortWindow()?.matches ?? false;
 
 function SendTimes({
+  hourCycle,
   value,
   zone,
   zones,
   onInteract,
   direct,
 }: {
+  hourCycle: HourCycle;
   value: Date;
   zone: string;
   zones: string[];
@@ -160,7 +166,6 @@ function SendTimes({
     }
   }, [zones.length]);
   const recipient = zones.length === 1 ? zones[0] : undefined;
-  const hourCycle = clockHourCycle();
   const display = (timeZone?: string) =>
     value.toLocaleString([], {
       ...(timeZone ? { timeZone } : {}),
@@ -170,7 +175,7 @@ function SendTimes({
       hour: "numeric",
       minute: "2-digit",
       timeZoneName: "shortOffset",
-      ...(hourCycle ? { hourCycle } : {}),
+      hourCycle,
     });
   return (
     <>
@@ -257,7 +262,12 @@ function ScheduleTimeForm({
   }>();
   // A roster change may remove comparisons, never an editing zone. Only
   // a direct recipient can supply a default for the whole conversation.
-  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { timeZone: deviceZone, hour12 } = Intl.DateTimeFormat([], {
+    hour: "numeric",
+  }).resolvedOptions();
+  // Keep the system's 12/24-hour choice, but display hours the field
+  // accepts even where midnight would be 0 AM (h11) or 24 (h24).
+  const hourCycle = clockHourCycle() ?? (hour12 ? "h12" : "h23");
   // Defer an automatic zone change while a calendar day has focus. The
   // calendar otherwise reinterprets that focused date as an instant.
   const [calendarZone, setCalendarZone] = useState<string>();
@@ -331,7 +341,7 @@ function ScheduleTimeForm({
               setCalendarZone(focused ? zone : undefined),
             errorId,
             draft,
-            hourCycle: clockHourCycle(),
+            hourCycle,
             edit: (next) => {
               if (next) pinZone();
               setDraft(next);
@@ -355,6 +365,7 @@ function ScheduleTimeForm({
         </p>
       ) : (showZone || loading) && time.valid ? (
         <SendTimes
+          hourCycle={hourCycle}
           value={time.value}
           zone={zone}
           zones={zones ?? []}
@@ -366,7 +377,7 @@ function ScheduleTimeForm({
           time={time}
           verb="Sends"
           showOffset
-          hourCycle={clockHourCycle()}
+          hourCycle={hourCycle}
         />
       )}
       {note && <p className="text-body-sm text-subtle">{note}</p>}

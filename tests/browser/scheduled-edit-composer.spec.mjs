@@ -123,20 +123,22 @@ test("the time of a message being edited changes from its banner, from the keybo
   ).toBe(next);
 });
 
-for (const locale of ["es-ES", "si-LK"])
+for (const locale of ["es-ES", "si-LK", "en-US-u-hc-h24", "en-US-u-hc-h11"])
   test.describe(`localized time entry (${locale})`, () => {
     test.use({ locale });
 
-    test("editing minutes keeps the displayed day period", async ({
+    test("editing minutes preserves the displayed hour", async ({
       page,
       app,
     }) => {
-      await page.addInitScript(() =>
-        localStorage.setItem(
-          "buzz-clock.v1",
-          JSON.stringify({ hourCycle: "h12" }),
-        ),
-      );
+      const system = locale.includes("-hc-");
+      if (!system)
+        await page.addInitScript(() =>
+          localStorage.setItem(
+            "buzz-clock.v1",
+            JSON.stringify({ hourCycle: "h12" }),
+          ),
+        );
       await page.goto(app.origin);
       await page.getByRole("button", { name: "Alpha", exact: true }).click();
       await page
@@ -146,10 +148,19 @@ for (const locale of ["es-ES", "si-LK"])
       await page.getByRole("menuitem", { name: /Pick date/ }).click();
       const picker = page.getByRole("dialog", { name: "Schedule send" });
       const input = picker.getByRole("textbox", { name: /time/i });
-      await input.fill("1620");
+      if (system) {
+        // Tomorrow allows midnight regardless of when the test runs.
+        await picker
+          .getByRole("gridcell", { selected: true })
+          .getByRole("button")
+          .focus();
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("Enter");
+      }
+      await input.fill(system ? "0020" : "1620");
       await input.press("Tab");
       const displayed = await input.inputValue();
-      expect(displayed).toMatch(/4[.:]20/);
+      expect(displayed).toMatch(system ? /^(?:00?:20|12:20\s*AM)$/ : /4[.:]20/);
       // Edit only the minutes first. Some day periods contain the separator.
       const edited = displayed.replace("20", "21");
       await input.fill(edited);
