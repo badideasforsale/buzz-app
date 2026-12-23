@@ -2843,6 +2843,17 @@ export function createChannelStore(
         if (id && previous?.id !== event.id && newer(previous, event) === event)
           removal = { id, overflowed: discovery.overflowRevision };
       }
+      // A refused roster or a new obligation to follow a signer can change
+      // membership without replacing any channel in the list.
+      const membershipId: string | undefined =
+        !discoveryChanged &&
+        discovery.membershipAuthority &&
+        (event.kind === 39000 || event.kind === 39002)
+          ? tag(event, "d")
+          : undefined;
+      const before: string | undefined = membershipId
+        ? discovery.membership(membershipId).status
+        : undefined;
       discoveryChanged =
         discovery.accept(
           event,
@@ -2850,7 +2861,10 @@ export function createChannelStore(
           observedAt,
           receivedAt,
           scanObservations,
-        ) || discoveryChanged;
+        ) ||
+        discoveryChanged ||
+        (!!membershipId &&
+          discovery.membership(membershipId).status !== before);
       if (removal) {
         const taken = discovery.rosterVersion(removal.id)?.id === event.id;
         const unheld =

@@ -1111,7 +1111,11 @@ async function leave(
   upgrade: boolean,
   teach: boolean,
   fail = false,
-  scenario?: "grantDuringRead" | "grantAfterRead" | "throwingSubscriber",
+  scenario?:
+    | "explicitOmission"
+    | "grantDuringRead"
+    | "grantAfterRead"
+    | "throwingSubscriber",
   unlisted?: Readonly<{ access: "private" | "public"; named?: string }>,
 ) {
   const next = keypair();
@@ -1168,9 +1172,11 @@ async function leave(
           members(relay, 1_700_000_250, false),
           members(next, 1_700_000_400, true),
         ]
-      : unlisted
-        ? [channel]
-        : [];
+      : scenario === "explicitOmission"
+        ? [channel, members(relay, 1_700_000_250, false)]
+        : unlisted
+          ? [channel]
+          : [];
     readback = "armed";
   });
   const owner = createRelaySession({
@@ -1200,7 +1206,10 @@ async function leave(
             }),
           )
           .then(() => {
-            if (scenario === "grantAfterRead") {
+            if (
+              scenario === "grantAfterRead" ||
+              scenario === "explicitOmission"
+            ) {
               const grant = members(relay, 1_700_000_400, true);
               served = [grant];
               owner.session.channels.acceptDiscovery?.([grant]);
@@ -1293,6 +1302,17 @@ it("completes an ordinary leave from the writer's current roster", async () => {
   expect(observed.at(-1)).toBe("removed");
   expect(outcome).toBe("left");
   expect(channels.list().channels.map((item) => item.name)).toEqual(["Other"]);
+}, 20_000);
+
+it("keeps a newer grant after an explicit omission", async () => {
+  const { outcome, channels } = await leave(
+    false,
+    false,
+    false,
+    "explicitOmission",
+  );
+  expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);
+  expect(channels.list().channels.some((item) => item.id === id)).toBe(true);
 }, 20_000);
 
 it("keeps a grant delivered as the shared writer read settles", async () => {

@@ -984,6 +984,30 @@ it("roster completeness does not overwrite a newer live grant while metadata is 
   ]);
 });
 
+it("continues a revocation after a throwing window subscriber", async () => {
+  const h = setup();
+  h.emit([roster(relay, "a", [viewer.pubkey], 10)]);
+  h.session.channels.ensure("a");
+  completeHeads(h, relay);
+  await flush();
+  const report = vi.fn();
+  vi.stubGlobal("reportError", report);
+  const error = new Error("window subscriber");
+  const next = vi.fn();
+  const stop = h.session.channels.subscribeWindow("a", () => {
+    throw error;
+  });
+  h.session.channels.subscribeWindow("a", next);
+  try {
+    h.emit([roster(relay, "a", [], 12)]);
+    expect(report).toHaveBeenCalledWith(error);
+    expect(next).toHaveBeenCalled();
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("channel-window purge subscriber cannot read another denied channel window", async () => {
   const h = setup();
   h.emit([

@@ -2175,6 +2175,45 @@ const outboxOf = (initial: OutgoingEvent) => {
   };
 };
 
+it.each([
+  [
+    "a refused roster",
+    stepped(authority, 1_700_000_200, {
+      extra: [["membership_authority", "invalid"]],
+    }),
+  ],
+  ["an unfamiliar signer", stepped(stranger, 1_700_000_200)],
+] as const)(
+  "notifies subscribers when %s makes settled membership uncertain",
+  async (_reason, event) => {
+    const owner = createRelaySession({
+      viewer: viewer.pubkey,
+      relayAuthor: relay.pubkey,
+      membershipAuthority: true,
+      media: () => undefined,
+      query: readerOf(() => [decided, list]),
+    });
+    const channels = owner.session.channels;
+    try {
+      channels.ensureList();
+      await vi.waitFor(() =>
+        expect(channels.membership?.(channel)?.status).toBe("settled"),
+      );
+      const observed: string[] = [];
+      channels.subscribeList(
+        () =>
+          observed.push(channels.membership?.(channel)?.status ?? "missing"),
+        { traffic: false },
+      );
+      channels.acceptDiscovery?.([event]);
+      expect(channels.membership?.(channel)?.status).toBe("transition");
+      expect(observed.at(-1)).toBe("transition");
+    } finally {
+      owner.dispose();
+    }
+  },
+);
+
 it("settles a restored channel while the sweep still checks another failed send", async () => {
   const other = "55555555-5555-4555-8555-555555555555";
   const sends = [
@@ -2184,6 +2223,7 @@ it("settles a restored channel while the sweep still checks another failed send"
       event: message(viewer, other, "Another", 1_700_000_000),
     },
   ];
+  let observed: string | undefined;
   let duringCheck: string | undefined;
   const owner = createRelaySession(
     {
@@ -2194,7 +2234,7 @@ it("settles a restored channel while the sweep still checks another failed send"
       query: async (filters) => {
         if (!filters.some((f) => f.consistency === "strong")) return [];
         if (filters.some((f) => f["#p"] && f["#d"]?.includes(other))) {
-          duringCheck = owner.session.channels.membership?.(channel)?.status;
+          duringCheck = observed;
         }
         return readerOf(() => [decided, list])(filters);
       },
@@ -2207,6 +2247,9 @@ it("settles a restored channel while the sweep still checks another failed send"
     { outboxStorage: { load: () => sends, save: () => {} } },
   );
   try {
+    owner.session.channels.subscribeList(() => {
+      observed = owner.session.channels.membership?.(channel)?.status;
+    });
     owner.session.channels.ensureList();
     await vi.waitFor(() =>
       expect(owner.session.outbox?.snapshot()).toHaveLength(1),

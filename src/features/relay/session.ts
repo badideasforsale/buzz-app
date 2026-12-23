@@ -874,7 +874,7 @@ export function createRelaySession(
         const pending = new Set([...notifications, ...quiet.take()]);
         notifications.clear();
         quiet.immediately(() => {
-          for (const listener of pending) notify(listener);
+          for (const listener of pending) notify(isolateListener(listener));
         });
         for (const revoked of [...followRevocations]) revoked();
       }
