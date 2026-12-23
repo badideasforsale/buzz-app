@@ -1272,9 +1272,17 @@ async function leave(
         throw new Error("subscriber");
       });
     const observed: string[] = [];
+    const rosters: Array<{ status: string | undefined; held: boolean }> = [];
     let lastStatus: string | undefined;
     const unsubscribe = channels.subscribeList(() => {
       lastStatus = channels.membership?.(id)?.status;
+      if (
+        readback !== "idle" &&
+        channels.list().channels.some((item) => item.id === id)
+      ) {
+        const snapshot = channels.currentRoster?.(id);
+        rosters.push({ status: snapshot?.status, held: !!snapshot?.roster });
+      }
       if (readback !== "idle")
         observed.push(
           channels.list().channels.some((item) => item.id === id)
@@ -1288,7 +1296,7 @@ async function leave(
     );
     await joined;
     unsubscribe();
-    return { outcome, channels, observed, lastStatus };
+    return { outcome, channels, observed, lastStatus, rosters };
   } finally {
     stop?.();
     owner.dispose();
@@ -1296,7 +1304,13 @@ async function leave(
 }
 
 it("completes an ordinary leave from the writer's current roster", async () => {
-  const { outcome, channels, observed, lastStatus } = await leave(false, false);
+  const { outcome, channels, observed, lastStatus, rosters } = await leave(
+    false,
+    false,
+  );
+  expect(rosters.length).toBeGreaterThan(0);
+  for (const snapshot of rosters)
+    expect(snapshot).toEqual({ status: "transition", held: false });
   expect(lastStatus).toBe(channels.membership?.(id)?.status);
   expect(observed).not.toContain("settled");
   expect(observed.at(-1)).toBe("removed");

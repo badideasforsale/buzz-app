@@ -632,9 +632,20 @@ it("a quiet post cannot bring back a read thread or Solo chat in Activity", asyn
   // Neither preview has been retained yet. Policy alone must refresh
   // subscribers, even though the same local items and relay rows remain.
   const seen: number[] = [];
+  const failure = new Error("inbox subscriber");
+  const report = vi.fn();
+  vi.stubGlobal("reportError", report);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const stop = h.unread.subscribeInbox(() => {
+    throw failure;
+  });
   onTestFinished(h.unread.subscribeInbox(() => seen.push(unread().length)));
   expect(unread()).toEqual([]);
   list.set([]);
+  stop();
+  expect(report).toHaveBeenCalledWith(failure);
   expect(seen.at(-1)).toBe(2);
   list.set([
     { channelId: "room", rootId: root.id },

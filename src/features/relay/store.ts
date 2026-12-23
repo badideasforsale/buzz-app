@@ -1,3 +1,4 @@
+import { isolateListener } from "./isolate-listener";
 import { retryRead } from "./read-retry";
 import { reactionTarget } from "./reaction-target";
 import {
@@ -92,18 +93,6 @@ import { channelPositions, sharePositions } from "./list-index";
 
 type Listener = () => void;
 
-// A view must not interrupt a writer check or mask its result.
-export function isolateListener(listener: Listener): Listener {
-  return () => {
-    try {
-      listener();
-    } catch (error) {
-      if (typeof globalThis.reportError === "function")
-        globalThis.reportError(error);
-      else console.error(error);
-    }
-  };
-}
 // Windows replace their event arrays and never edit one in place, so an index
 // per array stays right for as long as that array is held.
 const eventIndexes = new WeakMap<
@@ -5708,7 +5697,12 @@ export function createChannelStore(
         : answer;
     },
     appliedRoster: (channelId: string) => discovery?.rosterVersion(channelId),
-    currentRoster: (channelId: string) => discovery?.currentRoster(channelId),
+    currentRoster: (channelId: string) => {
+      const answer = discovery?.currentRoster(channelId);
+      return answer?.status === "settled" && pendingLeaves.has(channelId)
+        ? { ...answer, status: "transition" as const, roster: undefined }
+        : answer;
+    },
     acceptDiscovery: (
       events: readonly RelayEvent[],
       lookup?: Pick<ChannelReadOptions, "viewerLookup">,

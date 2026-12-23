@@ -26,6 +26,7 @@ import {
   type ActivityStore,
   type CapturedRowPreview,
 } from "./activity-store";
+import { isolateListener } from "./isolate-listener";
 import { agentAudience } from "./audience";
 import type { RelayEvent } from "./events";
 import type { InboxItem, InboxSnapshot } from "./inbox";
@@ -1060,9 +1061,9 @@ function rowViews(
         : inbox;
     },
     subscribeInbox(listener: () => void) {
-      const notify = () => listener();
+      const notify = isolateListener(listener);
       listeners.add(notify);
-      const stop = both(base.subscribeInbox(listener), listener);
+      const stop = both(base.subscribeInbox(notify), notify);
       return () => {
         listeners.delete(notify);
         stop();

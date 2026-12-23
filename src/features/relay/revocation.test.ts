@@ -992,6 +992,14 @@ it("continues a revocation after a throwing window subscriber", async () => {
   await flush();
   const report = vi.fn();
   vi.stubGlobal("reportError", report);
+  const resetError = new Error("reset subscriber");
+  h.session.observeAccepted?.([9], () => {}, {
+    onReset: () => {
+      throw resetError;
+    },
+  });
+  const reset = vi.fn();
+  h.session.observeAccepted?.([9], () => {}, { onReset: reset });
   const error = new Error("window subscriber");
   const next = vi.fn();
   const stop = h.session.channels.subscribeWindow("a", () => {
@@ -1000,6 +1008,8 @@ it("continues a revocation after a throwing window subscriber", async () => {
   h.session.channels.subscribeWindow("a", next);
   try {
     h.emit([roster(relay, "a", [], 12)]);
+    expect(report).toHaveBeenCalledWith(resetError);
+    expect(reset).toHaveBeenCalledWith(false);
     expect(report).toHaveBeenCalledWith(error);
     expect(next).toHaveBeenCalled();
   } finally {

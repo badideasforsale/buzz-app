@@ -1,3 +1,4 @@
+import { isolateListener } from "./isolate-listener";
 import { threadChannel, threadReference } from "./thread-reference";
 import type { LocalAgentSource } from "../agents/local-activity";
 // FOUNDATION: One relay session owns reads, local intent, delivery and shared views.
@@ -154,11 +155,7 @@ import { USER_STATUS_KIND } from "./user-status-policy";
 import { createEmojiDirectory } from "./emoji-directory";
 import { EMOJI_SET_KIND } from "./emoji";
 import { createProfileDirectory } from "./profile-directory";
-import {
-  isolateListener,
-  createChannelStore,
-  type ChannelStoreOptions,
-} from "./store";
+import { createChannelStore, type ChannelStoreOptions } from "./store";
 import { MessageClock } from "./message-order";
 import {
   UploadError,
@@ -5828,10 +5825,10 @@ export function createRelaySession(
       };
       observations.add(receive);
       const unsubscribe = writes?.local.subscribe(() => checkLocal());
-      const reset = (clear = false) => {
+      const reset = isolateListener((clear: boolean = false) => {
         if (disposed) return;
         options?.onReset?.(clear);
-      };
+      });
       acceptedResets.add(reset);
       const dispose = () => {
         disposed = true;
