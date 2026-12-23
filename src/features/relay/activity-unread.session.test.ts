@@ -34,7 +34,7 @@ afterEach(() => {
 const CHANNEL = "other";
 const CARRIED_FLAGS = { v: 1, carried: true, mutesMoved: true } as const;
 const saved = (unread: boolean) => ({
-  v: 1,
+  v: 2,
   marker: "100.5",
   rows: [conversationRow(CHANNEL, { unread, preview: hex("a") })],
   totals: totals({ channel: unread ? 1 : 0 }),
@@ -144,6 +144,8 @@ function setup(
     follows,
     receive,
     snapshot,
+    /** The read positions saved for NIP-RS. */
+    frontiers: () => journal?.state.frontiers ?? {},
     establish: (...args: Parameters<LiveCallbacks["established"]>) =>
       established(...args),
     state: (snapshot: Parameters<LiveCallbacks["state"]>[0]) => state(snapshot),
@@ -156,6 +158,28 @@ it("a cold start shows the saved relay row before any read", () => {
   // evidence at all.
   expect(rowUnread(h.snapshot(), false, false)).toBe(true);
   expect(h.session.relayActivity?.snapshot().totals?.channel).toBe(1);
+});
+
+it("Mark all as read saves the read position of a conversation only the relay lists as unread", async () => {
+  const h = setup();
+  h.relay.read({
+    rows: [conversationRow(CHANNEL, { unread: true, preview: hex("b") })],
+    totals: totals({ channel: 1 }),
+    marker: "100.6",
+  });
+  await h.session.unread.ensure();
+  await vi.waitFor(() =>
+    expect(
+      h.session.relayActivity?.snapshot().rows.get(`channel:${CHANNEL}`)
+        ?.preview?.id,
+    ).toBe(hex("b")),
+  );
+  // None of its messages is loaded here, as when a repair's sample missed them.
+  expect(h.session.unread.messages?.(CHANNEL).items).toBeNull();
+  h.relay.write(applied(1));
+  await h.session.unread.markAllChannelsRead();
+  await vi.waitFor(() => expect(h.relay.writes()).toHaveLength(1));
+  expect(h.frontiers()[CHANNEL]).toBeGreaterThan(0);
 });
 
 it("the relay's mutes decide once read this session, and not before carryover or in shadow mode", async () => {
@@ -216,6 +240,40 @@ it("in on mode, row views stay on NIP-RS until carryover finishes so pre-migrati
     message(postCarry.peer, CHANNEL, "post-carry unread", 20),
   ]);
   expect(rowUnread(postCarry.snapshot(), false, false)).toBe(false);
+});
+
+it("marking a channel read during upgrade includes its saved unread thread", async () => {
+  const root = hex("d");
+  const list = saved(true);
+  const storage = memoryStorage(
+    {
+      ...list,
+      v: 1,
+      rows: [...list.rows, threadRow(root, CHANNEL)],
+      totals: totals({ channel: 1, thread: 1 }),
+    },
+    CARRIED_FLAGS,
+  );
+  const h = setup(storage);
+  h.relay.write(applied(2));
+  await h.session.unread.ensure();
+  h.receive([message(h.peer, CHANNEL, "local", 1796742900)], {
+    phase: "live",
+    channelId: CHANNEL,
+  });
+  await h.session.unread.markChannelRead(CHANNEL);
+  await vi.waitFor(() =>
+    expect(h.relay.writes()[0]?.body).toMatchObject({
+      intents: [
+        { type: "mark_through", target: { channel_id: CHANNEL } },
+        {
+          type: "mark_through",
+          target: { channel_id: CHANNEL, root_id: root },
+          message_id: hex("b"),
+        },
+      ],
+    }),
+  );
 });
 
 it("marking a channel read shows at once in the store, and the mark waits for the NIP-RS carryover", async () => {
@@ -317,7 +375,7 @@ function markable() {
   const h = setup(
     memoryStorage(
       {
-        v: 1,
+        v: 2,
         marker: "100.5",
         rows: [
           conversationRow(CHANNEL, { unread: false, preview: hex("a") }),
@@ -835,6 +893,7 @@ it("a session runs one-time NIP-RS carryover, opens the hold, persists carried, 
     v: 1,
     carried: true,
     mutesMoved: true,
+    preferredMutes: [],
   });
   expect(relay.writes()[0]?.body).toEqual({
     intents: [{ type: "carry_unread", target: { channel_id: CHANNEL } }],
@@ -1413,7 +1472,7 @@ it("a tag makes later untagged replies count once the relay's list is read, exce
   const h = setup(
     // Saved before the thread was muted on another device.
     memoryStorage(
-      { v: 1, marker: "100.5", rows: [mutedRow], totals: totals() },
+      { v: 2, marker: "100.5", rows: [mutedRow], totals: totals() },
       CARRIED_FLAGS,
     ),
     "1",
